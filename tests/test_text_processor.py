@@ -1,0 +1,163 @@
+"""Модульные тесты словаря Arknights, текстового процессора и ONNX-инференса."""
+
+from __future__ import annotations
+
+import io
+import json
+import math
+import subprocess
+import sys
+import tempfile
+import unittest
+import wave
+from pathlib import Path
+from types import SimpleNamespace
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+from arknights_dict.build_dict import build_stress_dictionary  # noqa: E402
+from arknights_dict.text_processor import ArknightsTextProcessor, normalize_for_tts  # noqa: E402
+from tablet.onnx_tts import PiperOnnxTTS, split_sentences  # noqa: E402
+
+
+class _MockAccentizer:
+    """Имитирует RUAccent, намеренно пытаясь испортить ударение в термине Arknights."""
+
+    def process_all(self, text: str) -> str:
+        text = text.replace("Ориджиниума", "Ориджини+ума")
+        text = text.replace("появился", "появ+ился")
+        text = text.replace("Елка", "Ёлка")
+        return text
+
+
+class _MockOnnxSession:
+    def get_inputs(self) -> list[SimpleNamespace]:
+        return [
+            SimpleNamespace(name="input"),
+            SimpleNamespace(name="input_lengths"),
+            SimpleNamespace(name="scales"),
+        ]
+
+    def run(self, _outputs: object, inputs: dict[str, object]) -> list[list[list[float]]]:
+        lengths = inputs["input_lengths"]
+        n_tokens = int(lengths[0])  # type: ignore[index]
+        n_samples = max(160, n_tokens * 64)
+        audio = [0.25 * math.sin(20.0 * i / n_samples) for i in range(n_samples)]
+        return [[audio]]
+
+
+class TestArknightsPipeline(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.dict_dir = PROJECT_ROOT / "arknights_dict"
+        cls.phoneme_cfg_path = PROJECT_ROOT / "config" / "phoneme_config_ru.json"
+        with cls.phoneme_cfg_path.open("r", encoding="utf-8") as f:
+            cls.phoneme_cfg = json.load(f)
+        cls.allowed_chars = set(cls.phoneme_cfg["phoneme_id_map"].keys()) - {"_", "^", "$"}
+
+    def test_phoneme_config_integrity(self) -> None:
+        pmap = self.phoneme_cfg["phoneme_id_map"]
+        self.assertEqual(self.phoneme_cfg["phoneme_type"], "text")
+        self.assertEqual(self.phoneme_cfg["num_symbols"], len(pmap))
+        ids = [vals[0] for vals in pmap.values()]
+        self.assertEqual(sorted(ids), list(range(len(pmap))))
+        self.assertIn("+", pmap)
+        self.assertIn("ё", pmap)
+
+    def test_build_dict_generates_inflections(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            out = Path(tmp) / "stress.json"
+            built = build_stress_dictionary(self.dict_dir / "base_terms.json", out)
+            self.assertGreater(len(built), 400)
+            self.assertEqual(built["ориджиниума"], "оридж+иниума")
+            self.assertEqual(built["сарказов"], "сарк+азов")
+            self.assertEqual(built["кальцита"], "кальц+ита")
+
+    def test_layer1_and_layer2_replacements(self) -> None:
+        proc = ArknightsTextProcessor(self.dict_dir, use_ruaccent=False)
+        text = "Dr. Kal'tsit и Amiya покинули Rhodes Island ради L.G.D. и W."
+        out = proc.process(text)
+        self.assertIn("Д+октор", out)
+        self.assertIn("Кальц+ит", out)
+        self.assertIn("Ам+ия", out)
+        self.assertIn("Р+одос +Айленд", out)
+        self.assertIn("Эл Гэ Д+э", out)
+        self.assertIn("Д+абл-ю", out)
+
+        inflected = proc.process("Опасность Ориджиниума и Орипатии для Сарказов, Амии и Казделя.")
+        self.assertIn("Оридж+иниума", inflected)
+        self.assertIn("Орип+атии", inflected)
+        self.assertIn("Сарк+азов", inflected)
+        self.assertIn("Ам+ии", inflected)
+        self.assertIn("Казд+еля", inflected)
+
+    def test_ruaccent_protection_preserves_custom_stress(self) -> None:
+        proc = ArknightsTextProcessor(
+            self.dict_dir,
+            use_ruaccent=True,
+            accentizer=_MockAccentizer(),
+        )
+        out = proc.process("Источник Ориджиниума появился вчера. Елка рядом.")
+        self.assertIn("Оридж+иниума", out)
+        self.assertNotIn("Ориджини+ума", out)
+        self.assertIn("появ+ился", out)
+        self.assertIn("Ёлка", out)
+
+    def test_unknown_capitalized_logging_deduplicated(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            log_path = Path(tmp) / "unknown_words.txt"
+            proc = ArknightsTextProcessor(
+                self.dict_dir,
+                use_ruaccent=False,
+                unknown_words_log=log_path,
+            )
+            proc.process("Начало Ксеноморф и Кальцит. Второй Ксеноморф ушёл.")
+            lines = log_path.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(lines, ["Ксеноморф"])
+
+    def test_normalize_for_tts_matches_phoneme_map(self) -> None:
+        proc = ArknightsTextProcessor(self.dict_dir, use_ruaccent=False)
+        sample = '«Rhodes Island» — эвакуация Кальцита и Амии из Чернобога... (срочно)!'
+        norm = proc.process(sample, allowed_chars=self.allowed_chars)
+        for ch in norm:
+            self.assertIn(ch, self.allowed_chars, f"Недопустимый символ {ch!r} в {norm!r}")
+
+    def test_onnx_tts_encoding_and_wav_output(self) -> None:
+        sentences = split_sentences("Первая фраза! Вторая фраза? И третья…")
+        self.assertEqual(len(sentences), 3)
+
+        tts = PiperOnnxTTS(
+            model_path=PROJECT_ROOT / "models" / "dummy.onnx",
+            config_path=self.phoneme_cfg_path,
+            session=_MockOnnxSession(),
+        )
+        ids = tts.text_to_ids("а+б")
+        # ^, _, а, _, +, _, б, _, $
+        self.assertEqual(ids[0], tts.bos_id)
+        self.assertEqual(ids[1], tts.pad_id)
+        self.assertEqual(ids[-1], tts.eos_id)
+        self.assertEqual(len(ids), 9)
+
+        wav_bytes = tts.synthesize_wav_bytes("д+октор. кальц+ит!")
+        with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
+            self.assertEqual(wf.getnchannels(), 1)
+            self.assertEqual(wf.getsampwidth(), 2)
+            self.assertEqual(wf.getframerate(), 22050)
+            self.assertGreater(wf.getnframes(), 300)
+
+    def test_train_dry_run(self) -> None:
+        res = subprocess.run(
+            [sys.executable, "-m", "pipeline.05_train_piper", "--dry-run"],
+            cwd=str(PROJECT_ROOT),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(res.returncode, 0, msg=res.stderr)
+        self.assertIn("--data.phoneme_type text", res.stdout)
+
+
+if __name__ == "__main__":
+    unittest.main()

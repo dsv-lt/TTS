@@ -1,0 +1,4 @@
+# Список видео-источников голоса (по одному URL на строку).
+# Голос-донор: @Vampirum777
+https://www.youtube.com/watch?v=0RcE-qLrWPs
+https://www.youtube.com/watch?v=LM85Q9eN9PE

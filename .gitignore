@@ -1,0 +1,33 @@
+# Datasets, audio, and generated artifacts
+data/
+models/
+checkpoints/
+lightning_logs/
+cache/
+
+# Python environments and caches
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+
+# Large binaries and media
+*.wav
+*.mp3
+*.flac
+*.ogg
+*.m4a
+*.ckpt
+*.onnx
+*.pt
+*.pth
+
+# Runtime logs and secrets
+unknown_words.txt
+.env
+.DS_Store
+
+# Keep dictionary JSONs tracked!
+!arknights_dict/*.json

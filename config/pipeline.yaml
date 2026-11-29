@@ -1,0 +1,68 @@
+paths:
+  sources_file: "config/sources.txt"
+  raw_dir: "data/raw"
+  vocals_dir: "data/vocals"
+  dataset_dir: "data/dataset"
+  wavs_dir: "data/dataset/wavs"
+  metadata_raw_csv: "data/dataset/metadata_raw.csv"
+  metadata_csv: "data/dataset/metadata.csv"
+  phoneme_config: "config/phoneme_config_ru.json"
+  dataset_config: "data/dataset/config.json"
+  cache_dir: "cache/piper_cache"
+  checkpoints_dir: "checkpoints"
+  models_dir: "models"
+  dict_dir: "arknights_dict"
+
+audio:
+  sample_rate: 22050
+  channels: 1
+  min_clip_sec: 2.5
+  max_clip_sec: 10.0
+  min_silence_ms: 350
+  pad_ms: 120
+  target_dbfs: -20.0
+  peak_limit: 0.95
+
+separation:
+  vocals_model: "model_bs_roformer_ep_317_sdr_12.9755.ckpt"
+  dereverb_enabled: false
+  dereverb_model: "dereverb_mel_band_roformer_anvuew_sdr_19.1729.ckpt"
+  output_format: "WAV"
+
+transcription:
+  model: "large-v3"
+  language: "ru"
+  device: "cuda"
+  compute_type: "float16"
+  beam_size: 5
+  min_avg_logprob: -1.0
+  max_no_speech_prob: 0.6
+  min_chars_per_sec: 3.0
+  max_chars_per_sec: 28.0
+
+accent:
+  pc_model_size: "turbo3.1"
+  tablet_model_size: "tiny2.1"
+  use_dictionary: true
+  device: "CPU"
+
+training:
+  voice_name: "vampirum_ru"
+  phoneme_type: "text"
+  espeak_voice: "ru"
+  batch_size: 16
+  max_epochs: 1000
+  accelerator: "gpu"
+  devices: 1
+  precision: "bf16-mixed"
+  num_workers: 4
+  noise_scale: 0.667
+  length_scale: 1.0
+  noise_w_scale: 0.8
+
+server:
+  host: "127.0.0.1"
+  port: 5000
+  num_threads: 4
+  sentence_pause_sec: 0.18
+  unknown_words_log: "unknown_words.txt"
