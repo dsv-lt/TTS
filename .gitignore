@@ -4,6 +4,8 @@ models/
 checkpoints/
 lightning_logs/
 cache/
+third_party/
+logs/
 
 # Python environments and caches
 .venv/

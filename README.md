@@ -39,6 +39,7 @@ python3 arknights_dict/build_dict.py
 ```bash
 python3 arknights_dict/build_dict.py --scrape-wiki
 ```
+Подробный разбор работы с терминами, именами, локациями и типичных проблем словаря см. в [arknights_dict/GLOSSARY_GUIDE.md](arknights_dict/GLOSSARY_GUIDE.md).
 
 ### 2. Подготовка датасета (шаги 01–04)
 ```bash

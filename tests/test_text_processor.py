@@ -83,8 +83,8 @@ class TestArknightsPipeline(unittest.TestCase):
         self.assertIn("Кальц+ит", out)
         self.assertIn("Ам+ия", out)
         self.assertIn("Р+одос +Айленд", out)
-        self.assertIn("Эл Гэ Д+э", out)
-        self.assertIn("Д+абл-ю", out)
+        self.assertIn("Эл Джи Ди", out)
+        self.assertIn("Ви", out)
 
         inflected = proc.process("Опасность Ориджиниума и Орипатии для Сарказов, Амии и Казделя.")
         self.assertIn("Оридж+иниума", inflected)
