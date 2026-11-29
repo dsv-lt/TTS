@@ -62,9 +62,11 @@
     "ь": [46],
     "э": [47],
     "ю": [48],
-    "я": [38]
+    "я": [38],
+    "\u0306": [50],
+    "\u0308": [51]
   },
-  "num_symbols": 50,
+  "num_symbols": 52,
   "num_speakers": 1,
   "speaker_id_map": {},
   "piper_version": "1.0.0"

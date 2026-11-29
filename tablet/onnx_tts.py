@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import re
+import unicodedata
 import wave
 from array import array
 from pathlib import Path
@@ -109,7 +110,7 @@ class PiperOnnxTTS:
     def text_to_ids(self, sentence: str) -> list[int]:
         """Кодирует подготовленную строку с '+' в последовательность ID Piper VITS."""
         ids = [self.bos_id, self.pad_id]
-        for ch in sentence:
+        for ch in unicodedata.normalize("NFD", sentence):
             mapped = self.phoneme_id_map.get(ch)
             if mapped is None:
                 continue

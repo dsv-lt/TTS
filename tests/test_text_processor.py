@@ -140,6 +140,11 @@ class TestArknightsPipeline(unittest.TestCase):
         self.assertEqual(ids[-1], tts.eos_id)
         self.assertEqual(len(ids), 9)
 
+        nfd_ids = tts.text_to_ids("ёй")
+        # ^, _, е, _, \u0308, _, и, _, \u0306, _, $
+        self.assertIn(tts.phoneme_id_map["\u0308"][0], nfd_ids)
+        self.assertIn(tts.phoneme_id_map["\u0306"][0], nfd_ids)
+
         wav_bytes = tts.synthesize_wav_bytes("д+октор. кальц+ит!")
         with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
             self.assertEqual(wf.getnchannels(), 1)
@@ -157,6 +162,7 @@ class TestArknightsPipeline(unittest.TestCase):
         )
         self.assertEqual(res.returncode, 0, msg=res.stderr)
         self.assertIn("--data.phoneme_type text", res.stdout)
+        self.assertIn("--data.phonemes_path", res.stdout)
 
 
 if __name__ == "__main__":
