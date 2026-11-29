@@ -1,11 +1,11 @@
-# Кастомный русский TTS для Arknights (RTX 5070 + Honor Pad 10)
+# Кастомный русский TTS для Arknights
 
 Полный автономный пайплайн для обучения компактной русской модели **Piper VITS** (`phoneme_type=text`, ~35–60 МБ ONNX) на голосе с YouTube-канала `@Vampirum777` (или любом другом дикторе) с точными ударениями через **RUAccent** и расширяемым словарём терминов и имён **Arknights**.
 
 ## Архитектура
 
-1. **ПК (RTX 5070)** — скачивание видео с YouTube (`yt-dlp`), отделение чистого голоса (`BS-RoFormer`), нарезка по паузам (`Silero VAD`), транскрибация (`faster-whisper large-v3`), расстановка ударений (`словарь Arknights` + `RUAccent turbo3.1`), обучение лёгкой модели **Piper VITS** напрямую на кириллице со знаком `+` (без `espeak-ng`, который ломает русские ударения) и экспорт в `.onnx`.
-2. **Планшет (Honor Pad 10, Termux)** — локальный HTTP-сервер на `127.0.0.1:5000`:
+1. **ПК с GPU** — скачивание видео с YouTube (`yt-dlp`), отделение чистого голоса (`BS-RoFormer`), нарезка по паузам (`Silero VAD`), транскрибация (`faster-whisper large-v3`), расстановка ударений (`словарь Arknights` + `RUAccent turbo3.1`), обучение лёгкой модели **Piper VITS** напрямую на кириллице со знаком `+` (без `espeak-ng`, который ломает русские ударения) и экспорт в `.onnx`.
+2. **Android-устройство (Termux)** — локальный HTTP-сервер на `127.0.0.1:5000`:
    - Уровень 1 (`arknights_dict/replacements.json`): латиница и аббревиатуры (`Rhodes Island`, `L.G.D.`, `Dr.`).
    - Уровень 2 (`arknights_dict/regex_rules.json` + `arknights_stress_dict.json`): термины и падежные формы Arknights.
    - Уровень 3 (`RUAccent tiny2.1`): автоударения и восстановление `ё` для остальных русских слов с защитой уже размеченных терминов Arknights.
@@ -13,15 +13,15 @@
 
 ---
 
-## Быстрый старт на ПК (RTX 5070)
+## Быстрый старт на ПК
 
-> **Важно для RTX 5070 (Blackwell, `sm_120`):** требуется PyTorch с **CUDA 12.8+**.
+> **Примечание:** установите PyTorch под версию CUDA вашего NVIDIA GPU (для современных GPU рекомендуется сборка с CUDA 12.8+).
 
 ```bash
 python3 -m venv .venv
 source .venv/bin/activate
 
-# 1. PyTorch под Blackwell (CUDA 12.8+)
+# 1. PyTorch с поддержкой CUDA (пример для CUDA 12.8+)
 pip install torch torchvision torchaudio --index-url https://download.pytorch.org/whl/cu128
 
 # 2. Зависимости подготовки датасета и обучения
@@ -57,7 +57,7 @@ python3 -m pipeline.run_dataset_pipeline
 # Проверка команды и символов без запуска обучения:
 python3 -m pipeline.05_train_piper --dry-run
 
-# Запуск обучения на RTX 5070:
+# Запуск обучения:
 python3 -m pipeline.05_train_piper
 
 # Экспорт лучшего чекпоинта в ONNX (+ сжатая int8-версия и тестовый WAV):
@@ -66,9 +66,9 @@ python3 -m pipeline.06_export_onnx --quantize-int8
 
 ---
 
-## Развёртывание на Honor Pad 10
+## Развёртывание на Android (Termux)
 
-Подробная пошаговая инструкция по установке Termux, системного TTS-моста, настройке батареи MagicOS и озвучке YouTube находится в [tablet/HONOR_PAD_10_SETUP.md](tablet/HONOR_PAD_10_SETUP.md).
+Подробная пошаговая инструкция по установке Termux, системного TTS-моста, настройке работы в фоне и озвучке YouTube находится в [tablet/ANDROID_SETUP.md](tablet/ANDROID_SETUP.md).
 
 ---
 
