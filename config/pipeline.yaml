@@ -52,12 +52,12 @@ training:
   phoneme_type: "text"
   espeak_voice: "ru"
   preset: "medium"
-  batch_size: 32
+  batch_size: 16
   max_epochs: 250
   accelerator: "gpu"
   devices: 1
   precision: "bf16-mixed"
-  num_workers: 6
+  num_workers: 2
   check_val_every_n_epoch: 5
   mos_metric: "none"
   warmstart_ckpt: ""

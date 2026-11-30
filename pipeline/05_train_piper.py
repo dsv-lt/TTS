@@ -59,6 +59,7 @@ def build_train_command(
     warmstart_ckpt: Path | None = None,
     warmstart_mode: str | None = None,
     batch_size: int | None = None,
+    num_workers: int | None = None,
     max_epochs: int | None = None,
     val_every: int | None = None,
     mos_metric: str | None = None,
@@ -101,7 +102,7 @@ def build_train_command(
         "--data.batch_size",
         str(batch_size or tr["batch_size"]),
         "--data.num_workers",
-        str(tr["num_workers"]),
+        str(num_workers if num_workers is not None else tr["num_workers"]),
         "--model.sample_rate",
         str(cfg["audio"]["sample_rate"]),
         "--model.mos_metric",
@@ -176,6 +177,7 @@ def main() -> int:
         help="medium (совместим с warmstart) или low (облегчённая модель для быстрого обучения с нуля)",
     )
     parser.add_argument("--batch-size", type=int, default=None)
+    parser.add_argument("--num-workers", type=int, default=None, help="Число процессов DataLoader (снизьте при нехватке RAM)")
     parser.add_argument("--max-epochs", type=int, default=None)
     parser.add_argument("--val-every", type=int, default=None, help="Как часто (в эпохах) запускать валидацию")
     parser.add_argument("--mos-metric", default=None, help="Метрика качества на валидации (none отключает UTMOS)")
@@ -223,6 +225,7 @@ def main() -> int:
         warmstart_ckpt=warmstart_ckpt,
         warmstart_mode=args.warmstart_mode,
         batch_size=args.batch_size,
+        num_workers=args.num_workers,
         max_epochs=args.max_epochs,
         val_every=args.val_every,
         mos_metric=args.mos_metric,
