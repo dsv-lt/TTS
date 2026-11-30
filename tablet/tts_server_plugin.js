@@ -1,9 +1,9 @@
 var PluginJS = {
-    "name": "Arknights Local Piper TTS (Termux)",
+    "name": "Arknights Local Offline TTS (Termux)",
     "id": "arknights.local.piper.termux",
     "author": "dsv-lt",
-    "description": "Локальный TTS-сервер в Termux (словарь Arknights + RUAccent + Piper ONNX)",
-    "version": 2,
+    "description": "Локальный TTS-сервер в Termux (словарь Arknights + Silero v5.6 / Piper ONNX)",
+    "version": 3,
 
     "vars": {
         baseUrl: {
@@ -29,7 +29,8 @@ var PluginJS = {
 
         var payload = JSON.stringify({
             text: String(text || ""),
-            speed: speed
+            speed: speed,
+            speaker: String(voice || "")
         });
 
         var headers = {
@@ -47,7 +48,7 @@ var PluginJS = {
 
 var EditorJS = {
     "getAudioSampleRate": function (locale, voice) {
-        return 22050;
+        return voice === "vampirum" ? 22050 : 48000;
     },
 
     "isNeedDecode": function (locale, voice) {
@@ -60,7 +61,12 @@ var EditorJS = {
 
     "getVoices": function (locale) {
         return {
-            "vampirum": "Vampirum (Local Piper)"
+            "eugene": "Silero: Евгений (мужской, спокойный)",
+            "aidar": "Silero: Айдар (мужской, глубокий)",
+            "xenia": "Silero: Ксения (женский)",
+            "baya": "Silero: Бая (женский)",
+            "kseniya": "Silero: Ксения-2 (женский)",
+            "vampirum": "Piper: Vampirum (кастомный голос)"
         };
     },
 

@@ -52,9 +52,21 @@
    cd ~/TTS
    ```
 
-3. **Установите остальные Python-зависимости (`ruaccent` + `transformers`):**
+3. **Выберите движок TTS и установите зависимости:**
 
-   Обычный `pip install ruaccent` в Termux часто падает на сборке Rust-пакета `hf-xet` (его тянет `huggingface_hub >= 1.0`, а `maturin` пытается скачать `rustup`, который не поддерживает `aarch64-unknown-linux-android`). Также `transformers` использует Rust-пакеты `tokenizers` и `safetensors`, для которых на стандартном PyPI нет Android-колёс. Выберите подходящий способ:
+   - **Рекомендуемый вариант — Silero TTS v5.6 ONNX (48 кГц, 5 чистых студийных русских голосов, БЕЗ компиляции Rust и без `ruaccent`):**
+     Silero v5.6 уже содержит встроенный расстановщик ударений/омографов для обычных русских слов и понимает наш словарь Arknights. Ставится в Termux за 1–2 минуты:
+     ```bash
+     pkg install -y libsndfile
+     pip install num2words soundfile
+     pip install --no-deps "git+https://github.com/some1-in-here/silero-tts-onnx.git@v0.10.0"
+     silero-onnx models download v5_6_ru
+     ```
+     *(Пакет `v5_6_ru` весит ~163 МБ и скачивается один раз с проверкой SHA-256; доступные голоса: `eugene`, `aidar`, `xenia`, `baya`, `kseniya`.)*
+
+   - **Дополнительно — только если хотите использовать кастомный голос Piper (`vampirum_ru*.onnx`) с `RUAccent`:**
+
+     Обычный `pip install ruaccent` в Termux часто падает на сборке Rust-пакета `hf-xet` (его тянет `huggingface_hub >= 1.0`, а `maturin` пытается скачать `rustup`, который не поддерживает `aarch64-unknown-linux-android`). Также `transformers` использует Rust-пакеты `tokenizers` и `safetensors`, для которых на стандартном PyPI нет Android-колёс. Выберите подходящий способ:
 
    - **Вариант А — быстро, без компиляции (попробуйте первым):**
      Используйте, если для вашей версии Python в Termux `pkg` или TUR PyPI уже есть готовые бинарники `tokenizers` и `safetensors`. Ограничение `"huggingface_hub<1.0"` полностью убирает проблемный `hf-xet`, а `pyyaml` ставится через `pip`:
@@ -115,14 +127,24 @@ ls -lh ~/TTS/models/
 
 ## Шаг 4. Запуск и проверка локального TTS-сервера
 
-1. Выдайте права на запуск и стартаните сервер (укажите имя выбранного `.onnx` файла, по умолчанию берётся `models/vampirum_ru.onnx`):
-   ```bash
-   cd ~/TTS
-   chmod +x tablet/start_termux.sh
-   ./tablet/start_termux.sh models/vampirum_ru_int8.onnx
-   ```
-   При первом запуске `RUAccent` скачает компактную модель расстановки ударений (`tiny2.1`), после чего появится строка:
-   `TTS-сервер запущен на http://127.0.0.1:5000 ...`
+1. Выдайте права на запуск и стартаните сервер:
+
+   - **Режим Silero v5.6 (рекомендуется — чистый студийный звук 48 кГц):**
+     ```bash
+     cd ~/TTS
+     chmod +x tablet/start_termux.sh
+     ./tablet/start_termux.sh silero eugene
+     ```
+     *(Вместо `eugene` можно указать `aidar`, `xenia`, `baya` или `kseniya` — либо переключать голос прямо в настройках плагина `TTS Server`.)*
+
+   - **Режим Piper ONNX (кастомный голос):**
+     ```bash
+     cd ~/TTS
+     chmod +x tablet/start_termux.sh
+     ./tablet/start_termux.sh models/vampirum_ru_int8.onnx
+     ```
+
+   После запуска появится строка `TTS-сервер (silero) запущен на http://127.0.0.1:5000 ...` (или `(piper)`).
 
 2. **Проверка работы (не закрывая первую вкладку Termux):**
    Смахните от левого края экрана вправо → нажмите **New session** (откроется вторая вкладка) и проверьте:
@@ -152,11 +174,11 @@ ls -lh ~/TTS/models/
 3. Вставьте содержимое файла [`tablet/tts_server_plugin.js`](tts_server_plugin.js) из этого репозитория (или скопируйте блок ниже):
    ```javascript
    var PluginJS = {
-       "name": "Arknights Local Piper TTS (Termux)",
+       "name": "Arknights Local Offline TTS (Termux)",
        "id": "arknights.local.piper.termux",
        "author": "dsv-lt",
-       "description": "Локальный TTS-сервер в Termux (словарь Arknights + RUAccent + Piper ONNX)",
-       "version": 2,
+       "description": "Локальный TTS-сервер в Termux (словарь Arknights + Silero v5.6 / Piper ONNX)",
+       "version": 3,
 
        "vars": {
            baseUrl: {
@@ -182,7 +204,8 @@ ls -lh ~/TTS/models/
 
            var payload = JSON.stringify({
                text: String(text || ""),
-               speed: speed
+               speed: speed,
+               speaker: String(voice || "")
            });
 
            var headers = {
@@ -200,7 +223,7 @@ ls -lh ~/TTS/models/
 
    var EditorJS = {
        "getAudioSampleRate": function (locale, voice) {
-           return 22050;
+           return voice === "vampirum" ? 22050 : 48000;
        },
 
        "isNeedDecode": function (locale, voice) {
@@ -213,7 +236,12 @@ ls -lh ~/TTS/models/
 
        "getVoices": function (locale) {
            return {
-               "vampirum": "Vampirum (Local Piper)"
+               "eugene": "Silero: Евгений (мужской, спокойный)",
+               "aidar": "Silero: Айдар (мужской, глубокий)",
+               "xenia": "Silero: Ксения (женский)",
+               "baya": "Silero: Бая (женский)",
+               "kseniya": "Silero: Ксения-2 (женский)",
+               "vampirum": "Piper: Vampirum (кастомный голос)"
            };
        },
 
@@ -225,10 +253,10 @@ ls -lh ~/TTS/models/
    Сохраните плагин и включите его переключателем в списке **Plugin Manager**. После сохранения нажмите появившуюся надпись **`Please click here to set variables`** (красный значок **`1`**), введите `http://127.0.0.1:5000/tts` и сохраните.
 
 4. Вернитесь на главный экран **System TTS**:
-   - Нажмите **`+` → `Add plugin TTS`** → выберите добавленный плагин **Arknights Local Piper TTS (Termux)**.
+   - Нажмите **`+` → `Add plugin TTS`** → выберите добавленный плагин **Arknights Local Offline TTS (Termux)**.
    - *(Примечание: в сборке `0.9_202307261647` при открытии экрана `Edit the plugin TTS` всплывает окно `NoSuchMethodException: no such method: onLoadData (PluginTtsEditActivity)` — просто нажмите **OK**, это особенность данной сборки и на выбор голоса или работу TTS не влияет.)*
-   - Убедитесь, что выбраны **Locale: `русский (Россия)`** и **Voice: `Vampirum (Local Piper)`** (`Rate: 50` соответствует скорости `1.0x`, `75` — `1.5x`, `100` — `2.0x`), нажмите кнопку воспроизведения для теста и сохраните голос.
-   - На главном экране **System TTS** **снимите галочки с китайской группы по умолчанию** (`示例-旁白对话BGM` / `Edge` / `bgm`) и оставьте галочку только на добавленном голосе **Vampirum**.
+   - Выберите **Locale: `русский (Россия)`** и нужный голос из списка **Voice** (например, `Silero: Евгений`, `Silero: Айдар`, `Silero: Ксения` для запущенного режима `silero`, либо `Piper: Vampirum` для режима `piper`). Ползунок `Rate: 50` соответствует скорости `1.0x`, `65–75` — `1.3x–1.5x`, `100` — `2.0x`. Нажмите воспроизведение для теста и сохраните голос.
+   - На главном экране **System TTS** **снимите галочки с китайской группы по умолчанию** (`示例-旁白对话BGM` / `Edge` / `bgm`) и оставьте галочку только на добавленном голосе.
 
 5. Назначьте TTS Server системным движком Android:
    - Откройте **Настройки Android → Специальные возможности → Синтез речи** (или **Система → Язык и ввод → Синтез речи**).
@@ -293,79 +321,3 @@ Android активно выгружает фоновые процессы рад
 | Ошибка `Connection refused` на `127.0.0.1:5000` | Сервер в Termux не запущен или был закрыт системой. Запустите `./tablet/start_termux.sh models/vampirum_ru_int8.onnx` и проверьте настройки батареи (Шаг 6). |
 | Задержка перед началом речи слишком большая | Используйте квантованную модель `vampirum_ru_int8.onnx` (~19 МБ) вместо полной `vampirum_ru.onnx` (~61 МБ) и модель ударений `tiny2.1`. |
 | Процесс в Termux падает с `signal 9` на Android 12+ | Включите в **Настройках для разработчиков** опцию **«Отключить ограничение дочерних процессов»**. |
-
-
-
-
-
-
-
-function onLoadData() {}
-
-var PluginJS = {
-    "name": "Arknights Local Piper TTS (Termux)",
-    "id": "arknights.local.piper.termux",
-    "author": "dsv-lt",
-    "description": "Локальный TTS-сервер в Termux (словарь Arknights + RUAccent + Piper ONNX)",
-    "version": 1,
-    "vars": {
-        baseUrl: { label: "URL локального сервера", hint: "http://127.0.0.1:5000/tts" }
-    },
-    "onLoadData": function () {},
-    "onLoadUI": function (ctx, linearLayout) {},
-    "onVoiceChanged": function (locale, voiceCode) {},
-    "getLocales": function () {
-        return ["ru-RU"];
-    },
-    "getVoices": function (locale) {
-        return { "vampirum": "Vampirum (Local Piper)" };
-    },
-    "getAudioSampleRate": function (locale, voice) {
-        return 22050;
-    },
-    "isNeedDecode": function (locale, voice) {
-        return true;
-    },
-    "getAudio": function (text, locale, voice, rate, volume, pitch) {
-        var host = (typeof ttsrv !== "undefined" && ttsrv.userVars && ttsrv.userVars["baseUrl"])
-            ? ttsrv.userVars["baseUrl"]
-            : "http://127.0.0.1:5000/tts";
-
-        var speed = Number(rate);
-        if (!speed || isNaN(speed)) speed = 1.0;
-        else if (speed > 5.0) speed = speed / 50.0;
-        if (speed < 0.4) speed = 0.4;
-        if (speed > 2.5) speed = 2.5;
-
-        var payload = JSON.stringify({
-            text: String(text || ""),
-            speed: speed
-        });
-        var resp = ttsrv.httpPost(host, payload, {
-            "Content-Type": "application/json; charset=utf-8",
-            "Accept": "audio/wav"
-        });
-        if (resp.isSuccessful()) {
-            return resp.body().byteStream();
-        }
-        throw "Local Termux TTS error: HTTP " + resp.code();
-    }
-};
-
-var EditorJS = {
-    "onLoadData": function () {},
-    "onLoadUI": function (ctx, linearLayout) {},
-    "onVoiceChanged": function (locale, voiceCode) {},
-    "getLocales": function () {
-        return ["ru-RU"];
-    },
-    "getVoices": function (locale) {
-        return { "vampirum": "Vampirum (Local Piper)" };
-    },
-    "getAudioSampleRate": function (locale, voice) {
-        return 22050;
-    },
-    "isNeedDecode": function (locale, voice) {
-        return true;
-    }
-};

@@ -46,12 +46,22 @@ pip install -r requirements/tablet_termux.txt
 
 ## 3. Запуск локального TTS-сервера
 
-### Основная модель (`vampirum_ru.onnx`)
+### Silero TTS v5.6 ONNX (рекомендуется — студийный чистый голос 48 кГц, 5 дикторов)
+Перед первым запуском установите `num2words`, `soundfile` и `silero-onnx-tts`, затем скачайте модель `v5_6_ru`:
+```bash
+pip install num2words soundfile
+pip install --no-deps "git+https://github.com/some1-in-here/silero-tts-onnx.git@v0.10.0"
+silero-onnx models download v5_6_ru
+python tablet/tts_server.py --engine silero --speaker eugene
+```
+*(Доступные голоса: `eugene`, `aidar`, `xenia`, `baya`, `kseniya`. Голос можно также менять на лету параметром `&speaker=aidar` в URL или `"speaker": "aidar"` в JSON.)*
+
+### Основная модель Piper (`vampirum_ru.onnx`)
 ```bash
 python tablet/tts_server.py --model models/vampirum_ru.onnx --threads 4
 ```
 
-### Сжатая модель (`vampirum_ru_int8.onnx`)
+### Сжатая модель Piper (`vampirum_ru_int8.onnx`)
 ```bash
 python tablet/tts_server.py --model models/vampirum_ru_int8.onnx --threads 4
 ```

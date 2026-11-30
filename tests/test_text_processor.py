@@ -21,6 +21,7 @@ if str(PROJECT_ROOT) not in sys.path:
 from arknights_dict.build_dict import build_stress_dictionary  # noqa: E402
 from arknights_dict.text_processor import ArknightsTextProcessor, normalize_for_tts  # noqa: E402
 from tablet.onnx_tts import PiperOnnxTTS, split_sentences  # noqa: E402
+from tablet.silero_tts import SileroOnnxTTS  # noqa: E402
 
 
 class _MockAccentizer:
@@ -83,7 +84,7 @@ class TestArknightsPipeline(unittest.TestCase):
         self.assertIn("Д+октор", out)
         self.assertIn("Кальц+ит", out)
         self.assertIn("Ам+ия", out)
-        self.assertIn("Р+одос +Айленд", out)
+        self.assertIn("Р+одос +Айлэнд", out)
         self.assertIn("Эл Джи Ди", out)
         self.assertIn("Ви", out)
 
@@ -242,6 +243,42 @@ class TestArknightsPipeline(unittest.TestCase):
                 (1200.0, 300.0, out_dir / "sample_part001_vocals.wav"),
             ],
         )
+
+    def test_silero_tts_wrapper_and_ssml_rate(self) -> None:
+        calls: list[tuple[str, str, bool]] = []
+
+        class _MockSileroEngine:
+            speakers = ["aidar", "baya", "eugene", "kseniya", "xenia"]
+
+            def synthesize(self, text: str, speaker: str = "xenia", ssml: bool = False):
+                calls.append((text, speaker, ssml))
+                n = 2400 if ssml else 4800
+                audio = [0.2 * math.sin(20.0 * i / n) for i in range(n)]
+                return audio, [1] * len(text)
+
+        silero = SileroOnnxTTS(speaker="eugene", engine=_MockSileroEngine())
+        self.assertEqual(silero.sample_rate, 48000)
+        self.assertIsNone(silero.allowed_chars)
+        self.assertEqual(silero.resolve_speaker("aidar"), "aidar")
+        self.assertEqual(silero.resolve_speaker("unknown"), "eugene")
+
+        proc = ArknightsTextProcessor(self.dict_dir, use_ruaccent=False)
+        prepared = proc.process("Родос Айленд & друзья.", allowed_chars=silero.allowed_chars)
+        self.assertEqual(prepared, "Р+одос +Айлэнд & друзья.")
+
+        wav_plain = silero.synthesize_wav_bytes(prepared, speed=1.0)
+        wav_fast = silero.synthesize_wav_bytes(prepared, speed=1.3, speaker="aidar")
+
+        self.assertEqual(calls[0], ("Р+одос +Айлэнд & друзья.", "eugene", False))
+        self.assertEqual(
+            calls[1],
+            ('<speak><prosody rate="130%">Р+одос +Айлэнд &amp; друзья.</prosody></speak>', "aidar", True),
+        )
+        with wave.open(io.BytesIO(wav_plain), "rb") as wf:
+            self.assertEqual(wf.getframerate(), 48000)
+            self.assertEqual(wf.getnchannels(), 1)
+            self.assertGreater(wf.getnframes(), 4000)
+        self.assertLess(len(wav_fast), len(wav_plain))
 
 
 if __name__ == "__main__":
