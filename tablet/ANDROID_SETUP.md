@@ -52,11 +52,31 @@
    cd ~/TTS
    ```
 
-3. Установите остальные Python-зависимости:
-   ```bash
-   pip install ruaccent pyyaml
-   ```
-   *(Если `python-onnxruntime` не ставился через `pkg`, можно попробовать общую установку: `pip install -r requirements/tablet_termux.txt`.)*
+3. **Установите остальные Python-зависимости (`ruaccent` + `transformers`):**
+
+   Обычный `pip install ruaccent` в Termux часто падает на сборке Rust-пакета `hf-xet` (его тянет `huggingface_hub >= 1.0`, а `maturin` пытается скачать `rustup`, который не поддерживает `aarch64-unknown-linux-android`). Также `transformers` использует Rust-пакеты `tokenizers` и `safetensors`, для которых на стандартном PyPI нет Android-колёс. Выберите подходящий способ:
+
+   - **Вариант А — быстро, без компиляции (попробуйте первым):**
+     Используйте, если для вашей версии Python в Termux `pkg` или TUR PyPI уже есть готовые бинарники `tokenizers` и `safetensors`. Ограничение `"huggingface_hub<1.0"` полностью убирает проблемный `hf-xet`:
+     ```bash
+     pkg install -y python-yaml
+     pkg install -y python-tokenizers python-safetensors || true
+     pip install --extra-index-url https://termux-user-repository.github.io/pypi/ "huggingface_hub<1.0" "transformers<5.0" ruaccent
+     ```
+
+   - **Вариант Б — через нативный Rust в Termux (если Вариант А не нашёл готовые wheel):**
+     Используйте, если на свежем Python (например, `3.14`) Вариант А споткнулся о сборку `tokenizers` / `safetensors` с ошибкой `maturin` / `Target triple not supported by rustup` — системные `rust` и `maturin` из `pkg` соберут их локально на устройстве:
+     ```bash
+     pkg install -y rust clang binutils maturin python-yaml
+     pip install "huggingface_hub<1.0" "transformers<5.0" ruaccent
+     ```
+
+   - **Быстрый запуск без `RUAccent` (только со словарём Arknights):**
+     Если нужно сразу проверить голос или не ставить `transformers`/`rust` на устройство, сервер уже работает поверх установленных `python-onnxruntime` и `python-numpy`:
+     ```bash
+     python3 tablet/tts_server.py --model models/vampirum_ru_int8.onnx --no-ruaccent
+     ```
+     *(В этом режиме имена и термины Arknights читаются с правильными ударениями по словарю, но автоматическая расстановка ударений для обычных русских слов отключается.)*
 
 ---
 
@@ -217,6 +237,7 @@ Android активно выгружает фоновые процессы рад
 | :--- | :--- |
 | Ошибка «Приложение не установлено» / конфликт подписи при установке Termux с GitHub | Ранее был установлен Termux из F-Droid или Google Play. Полностью удалите старый Termux и установите `.apk` с GitHub заново. |
 | `pip install onnxruntime` пытается компилироваться или не находит wheel | Используйте готовые бинарники Termux: `pkg install tur-repo && pkg install python-onnxruntime python-numpy`. |
+| `Failed to build 'hf-xet'` / `maturin` / `Target triple not supported by rustup` при установке `ruaccent` | Пакет `huggingface_hub >= 1.0` тянет Rust-пакет `hf-xet`. Зафиксируйте `"huggingface_hub<1.0" "transformers<5.0"` (Вариант А в Шаге 2); если под свежий Python всё равно требуется сборка `tokenizers`/`safetensors`, поставьте нативный компилятор `pkg install -y rust clang binutils maturin` (Вариант Б). |
 | Ошибка `Connection refused` на `127.0.0.1:5000` | Сервер в Termux не запущен или был закрыт системой. Запустите `./tablet/start_termux.sh models/vampirum_ru_int8.onnx` и проверьте настройки батареи (Шаг 6). |
 | Задержка перед началом речи слишком большая | Используйте квантованную модель `vampirum_ru_int8.onnx` (~19 МБ) вместо полной `vampirum_ru.onnx` (~61 МБ) и модель ударений `tiny2.1`. |
 | Процесс в Termux падает с `signal 9` на Android 12+ | Включите в **Настройках для разработчиков** опцию **«Отключить ограничение дочерних процессов»**. |
