@@ -245,3 +245,79 @@ Android активно выгружает фоновые процессы рад
 | Ошибка `Connection refused` на `127.0.0.1:5000` | Сервер в Termux не запущен или был закрыт системой. Запустите `./tablet/start_termux.sh models/vampirum_ru_int8.onnx` и проверьте настройки батареи (Шаг 6). |
 | Задержка перед началом речи слишком большая | Используйте квантованную модель `vampirum_ru_int8.onnx` (~19 МБ) вместо полной `vampirum_ru.onnx` (~61 МБ) и модель ударений `tiny2.1`. |
 | Процесс в Termux падает с `signal 9` на Android 12+ | Включите в **Настройках для разработчиков** опцию **«Отключить ограничение дочерних процессов»**. |
+
+
+
+
+
+
+
+function onLoadData() {}
+
+var PluginJS = {
+    "name": "Arknights Local Piper TTS (Termux)",
+    "id": "arknights.local.piper.termux",
+    "author": "dsv-lt",
+    "description": "Локальный TTS-сервер в Termux (словарь Arknights + RUAccent + Piper ONNX)",
+    "version": 1,
+    "vars": {
+        baseUrl: { label: "URL локального сервера", hint: "http://127.0.0.1:5000/tts" }
+    },
+    "onLoadData": function () {},
+    "onLoadUI": function (ctx, linearLayout) {},
+    "onVoiceChanged": function (locale, voiceCode) {},
+    "getLocales": function () {
+        return ["ru-RU"];
+    },
+    "getVoices": function (locale) {
+        return { "vampirum": "Vampirum (Local Piper)" };
+    },
+    "getAudioSampleRate": function (locale, voice) {
+        return 22050;
+    },
+    "isNeedDecode": function (locale, voice) {
+        return true;
+    },
+    "getAudio": function (text, locale, voice, rate, volume, pitch) {
+        var host = (typeof ttsrv !== "undefined" && ttsrv.userVars && ttsrv.userVars["baseUrl"])
+            ? ttsrv.userVars["baseUrl"]
+            : "http://127.0.0.1:5000/tts";
+
+        var speed = Number(rate);
+        if (!speed || isNaN(speed)) speed = 1.0;
+        else if (speed > 5.0) speed = speed / 50.0;
+        if (speed < 0.4) speed = 0.4;
+        if (speed > 2.5) speed = 2.5;
+
+        var payload = JSON.stringify({
+            text: String(text || ""),
+            speed: speed
+        });
+        var resp = ttsrv.httpPost(host, payload, {
+            "Content-Type": "application/json; charset=utf-8",
+            "Accept": "audio/wav"
+        });
+        if (resp.isSuccessful()) {
+            return resp.body().byteStream();
+        }
+        throw "Local Termux TTS error: HTTP " + resp.code();
+    }
+};
+
+var EditorJS = {
+    "onLoadData": function () {},
+    "onLoadUI": function (ctx, linearLayout) {},
+    "onVoiceChanged": function (locale, voiceCode) {},
+    "getLocales": function () {
+        return ["ru-RU"];
+    },
+    "getVoices": function (locale) {
+        return { "vampirum": "Vampirum (Local Piper)" };
+    },
+    "getAudioSampleRate": function (locale, voice) {
+        return 22050;
+    },
+    "isNeedDecode": function (locale, voice) {
+        return true;
+    }
+};
