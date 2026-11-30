@@ -41,6 +41,31 @@ def run_separator(input_wav: Path, output_dir: Path, model_filename: str, stem: 
     return after[-1]
 
 
+def iter_segments(
+    raw_wav: Path,
+    output_dir: Path,
+    raw_dur: float,
+    segment_sec: float,
+    max_remaining_sec: float | None = None,
+) -> list[tuple[float, float, Path]]:
+    """Планирует внешние сегменты для длинных WAV с защитой от OOM и возможностью докачки."""
+    effective_dur = min(raw_dur, max_remaining_sec) if max_remaining_sec is not None else raw_dur
+    if effective_dur <= 0.5:
+        return []
+    if segment_sec <= 0 or raw_dur <= segment_sec:
+        return [(0.0, effective_dur, output_dir / f"{raw_wav.stem}_vocals.wav")]
+
+    segments: list[tuple[float, float, Path]] = []
+    start = 0.0
+    idx = 0
+    while start < effective_dur - 0.5:
+        dur = min(segment_sec, effective_dur - start)
+        segments.append((start, dur, output_dir / f"{raw_wav.stem}_part{idx:03d}_vocals.wav"))
+        start += segment_sec
+        idx += 1
+    return segments
+
+
 def main() -> int:
     cfg = load_pipeline_config()
     sep_cfg = cfg["separation"]
@@ -57,6 +82,12 @@ def main() -> int:
         default=float(cfg["audio"].get("max_total_minutes", 0)),
         help="Максимум минут исходного аудио для обработки (0 — без ограничения)",
     )
+    parser.add_argument(
+        "--segment-minutes",
+        type=float,
+        default=20.0,
+        help="Резать длинные WAV внешне через ffmpeg -c copy на части по N минут (0 — отключить)",
+    )
     parser.add_argument("--force", action="store_true", help="Перезаписать существующие файлы")
     args = parser.parse_args()
 
@@ -66,6 +97,7 @@ def main() -> int:
 
     args.output_dir.mkdir(parents=True, exist_ok=True)
     max_sec = args.max_minutes * 60.0 if args.max_minutes > 0 else 0.0
+    segment_sec = max(0.0, args.segment_minutes * 60.0)
     processed_sec = 0.0
 
     for raw_wav in raw_files:
@@ -73,38 +105,61 @@ def main() -> int:
             print(f"Достигнут лимит {args.max_minutes:.1f} мин, остальные файлы пропущены.")
             break
 
-        target_wav = args.output_dir / f"{raw_wav.stem}_vocals.wav"
         raw_dur = float(sf.info(raw_wav).duration)
-        if target_wav.exists() and not args.force:
-            print(f"Пропуск (уже существует): {target_wav.name}")
-            processed_sec += float(sf.info(target_wav).duration)
-            continue
+        max_remaining_sec = max(0.0, max_sec - processed_sec) if max_sec > 0 else None
+        segments = iter_segments(
+            raw_wav,
+            args.output_dir,
+            raw_dur=raw_dur,
+            segment_sec=segment_sec,
+            max_remaining_sec=max_remaining_sec,
+        )
 
-        with tempfile.TemporaryDirectory() as tmp_str:
-            tmp_dir = Path(tmp_str)
-            src_wav = raw_wav
-            clip_dur = raw_dur
-            if max_sec > 0 and processed_sec + raw_dur > max_sec:
-                remaining_sec = max(1.0, max_sec - processed_sec)
-                trimmed_wav = tmp_dir / f"{raw_wav.stem}_trim.wav"
-                subprocess.run(
-                    ["ffmpeg", "-y", "-i", str(raw_wav), "-t", f"{remaining_sec:.2f}", "-c", "copy", str(trimmed_wav)],
-                    check=True,
-                )
-                src_wav = trimmed_wav
-                clip_dur = remaining_sec
-                print(f"Обрезан {raw_wav.name} до {remaining_sec / 60.0:.2f} мин (лимит {args.max_minutes:.1f} мин)")
+        for seg_idx, (start_sec, dur_sec, target_wav) in enumerate(segments):
+            if max_sec > 0 and processed_sec >= max_sec:
+                break
 
-            vocals_wav = run_separator(src_wav, tmp_dir, args.vocals_model, stem="Vocals")
-            final_wav = vocals_wav
+            if target_wav.exists() and not args.force:
+                print(f"Пропуск (уже существует): {target_wav.name}")
+                processed_sec += float(sf.info(target_wav).duration)
+                continue
 
-            if args.dereverb:
-                dereverb_dir = tmp_dir / "dereverb"
-                final_wav = run_separator(vocals_wav, dereverb_dir, args.dereverb_model, stem="No Reverb")
+            with tempfile.TemporaryDirectory() as tmp_str:
+                tmp_dir = Path(tmp_str)
+                src_wav = raw_wav
+                if start_sec > 0.0 or dur_sec < raw_dur - 0.5:
+                    seg_wav = tmp_dir / f"{raw_wav.stem}_seg{seg_idx:03d}.wav"
+                    subprocess.run(
+                        [
+                            "ffmpeg",
+                            "-y",
+                            "-ss",
+                            f"{start_sec:.3f}",
+                            "-t",
+                            f"{dur_sec:.3f}",
+                            "-i",
+                            str(raw_wav),
+                            "-c",
+                            "copy",
+                            str(seg_wav),
+                        ],
+                        check=True,
+                    )
+                    src_wav = seg_wav
+                    print(
+                        f"Сегмент {raw_wav.name} [{start_sec / 60.0:.1f}..{(start_sec + dur_sec) / 60.0:.1f} мин] -> {target_wav.name}"
+                    )
 
-            shutil.move(str(final_wav), str(target_wav))
-            processed_sec += clip_dur
-            print(f"Сохранено: {target_wav}")
+                vocals_wav = run_separator(src_wav, tmp_dir, args.vocals_model, stem="Vocals")
+                final_wav = vocals_wav
+
+                if args.dereverb:
+                    dereverb_dir = tmp_dir / "dereverb"
+                    final_wav = run_separator(vocals_wav, dereverb_dir, args.dereverb_model, stem="No Reverb")
+
+                shutil.move(str(final_wav), str(target_wav))
+                processed_sec += dur_sec
+                print(f"Сохранено: {target_wav}")
 
     return 0
 

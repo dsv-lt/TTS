@@ -138,6 +138,12 @@ def main() -> int:
         default=float(aud.get("max_total_minutes", 0)),
         help="Максимум минут нарезанной речи (0 — без ограничения)",
     )
+    parser.add_argument(
+        "--block-minutes",
+        type=float,
+        default=10.0,
+        help="Размер потокового блока чтения длинных WAV в минутах",
+    )
     parser.add_argument("--clear", action="store_true", help="Очистить папку wavs перед нарезкой")
     args = parser.parse_args()
 
@@ -159,36 +165,47 @@ def main() -> int:
         if max_sec > 0 and total_sec >= max_sec:
             break
 
-        audio, orig_sr = sf.read(vocal_wav, dtype="float32")
-        mono = to_mono_float32(audio)
-        audio_16k = resample_audio(mono, orig_sr, 16000)
-        audio_target = resample_audio(mono, orig_sr, args.sample_rate)
-
-        timestamps = get_speech_timestamps(
-            torch.from_numpy(audio_16k),
-            vad_model,
-            sampling_rate=16000,
-            min_silence_duration_ms=args.min_silence_ms,
-        )
-        spans = merge_and_filter_segments(
-            timestamps,
-            audio_target,
-            args.sample_rate,
-            min_sec=args.min_sec,
-            max_sec=args.max_sec,
-            pad_ms=args.pad_ms,
-        )
-
         saved_from_file = 0
-        for st, en in spans:
-            if max_sec > 0 and total_sec >= max_sec:
-                break
-            clip = normalize_clip(audio_target[st:en], args.target_dbfs, args.peak_limit)
-            out_path = args.output_dir / f"utt_{clip_idx:05d}.wav"
-            sf.write(out_path, clip, args.sample_rate, subtype="PCM_16")
-            total_sec += len(clip) / args.sample_rate
-            clip_idx += 1
-            saved_from_file += 1
+        with sf.SoundFile(vocal_wav, mode="r") as snd:
+            orig_sr = int(snd.samplerate)
+            block_frames = max(1, int(args.block_minutes * 60.0 * orig_sr))
+            while True:
+                if max_sec > 0 and total_sec >= max_sec:
+                    break
+                block = snd.read(block_frames, dtype="float32", always_2d=False)
+                if len(block) == 0:
+                    break
+
+                mono = to_mono_float32(block)
+                audio_16k = resample_audio(mono, orig_sr, 16000)
+                audio_target = resample_audio(mono, orig_sr, args.sample_rate)
+
+                timestamps = get_speech_timestamps(
+                    torch.from_numpy(audio_16k),
+                    vad_model,
+                    sampling_rate=16000,
+                    min_silence_duration_ms=args.min_silence_ms,
+                )
+                spans = merge_and_filter_segments(
+                    timestamps,
+                    audio_target,
+                    args.sample_rate,
+                    min_sec=args.min_sec,
+                    max_sec=args.max_sec,
+                    pad_ms=args.pad_ms,
+                )
+
+                for st, en in spans:
+                    if max_sec > 0 and total_sec >= max_sec:
+                        break
+                    clip = normalize_clip(audio_target[st:en], args.target_dbfs, args.peak_limit)
+                    out_path = args.output_dir / f"utt_{clip_idx:05d}.wav"
+                    sf.write(out_path, clip, args.sample_rate, subtype="PCM_16")
+                    total_sec += len(clip) / args.sample_rate
+                    clip_idx += 1
+                    saved_from_file += 1
+
+                del block, mono, audio_16k, audio_target
 
         print(f"{vocal_wav.name}: нарезано {saved_from_file} клипов")
 

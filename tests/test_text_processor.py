@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import io
 import json
 import math
@@ -208,6 +209,39 @@ class TestArknightsPipeline(unittest.TestCase):
         )
         self.assertEqual(res_ws.returncode, 0, msg=res_ws.stderr)
         self.assertIn("--model.warmstart_ckpt /tmp/base.ckpt", res_ws.stdout)
+
+    def test_vocal_separation_segment_planning(self) -> None:
+        mod = importlib.import_module("pipeline.02_separate_vocals")
+        out_dir = PROJECT_ROOT / "data" / "vocals"
+        raw_path = PROJECT_ROOT / "data" / "raw" / "sample.wav"
+
+        short_segs = mod.iter_segments(raw_path, out_dir, raw_dur=600.0, segment_sec=1200.0)
+        self.assertEqual(short_segs, [(0.0, 600.0, out_dir / "sample_vocals.wav")])
+
+        long_segs = mod.iter_segments(raw_path, out_dir, raw_dur=3600.0, segment_sec=1200.0)
+        self.assertEqual(
+            long_segs,
+            [
+                (0.0, 1200.0, out_dir / "sample_part000_vocals.wav"),
+                (1200.0, 1200.0, out_dir / "sample_part001_vocals.wav"),
+                (2400.0, 1200.0, out_dir / "sample_part002_vocals.wav"),
+            ],
+        )
+
+        capped_segs = mod.iter_segments(
+            raw_path,
+            out_dir,
+            raw_dur=3600.0,
+            segment_sec=1200.0,
+            max_remaining_sec=1500.0,
+        )
+        self.assertEqual(
+            capped_segs,
+            [
+                (0.0, 1200.0, out_dir / "sample_part000_vocals.wav"),
+                (1200.0, 300.0, out_dir / "sample_part001_vocals.wav"),
+            ],
+        )
 
 
 if __name__ == "__main__":
