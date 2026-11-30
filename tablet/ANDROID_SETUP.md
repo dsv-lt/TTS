@@ -4,9 +4,9 @@
 
 ---
 
-## 1. Установка Termux (важно!)
+## 1. Установка Termux 
 
-1. Установите **Termux** именно из **F-Droid** (версия в Google Play устарела и не обновляется).
+1. Установите **Termux** именно из **F-Droid** (версия в Google Play устарела и не обновляется). Или скачайте с https://github.com/termux
 2. После запуска выполните в Termux:
    ```bash
    pkg update && pkg upgrade -y
