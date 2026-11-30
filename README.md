@@ -77,9 +77,10 @@ python3 -m pipeline.06_export_onnx --quantize-int8
 
 ---
 
-## Развёртывание на Android (Termux)
+## Развёртывание на Android (Termux) и ПК (Intel / AMD)
 
-Подробная пошаговая инструкция по установке Termux, системного TTS-моста, настройке работы в фоне и озвучке YouTube находится в [tablet/ANDROID_SETUP.md](tablet/ANDROID_SETUP.md).
+- **ПК с Intel и AMD (встроенная графика / CPU, без CUDA и переобучения):** инструкция по запуску готовой `.onnx`-модели находится в [PC_INTEL_AMD.md](PC_INTEL_AMD.md).
+- **Android (Termux):** подробная пошаговая инструкция по установке Termux, системного TTS-моста, настройке работы в фоне и озвучке YouTube находится в [tablet/ANDROID_SETUP.md](tablet/ANDROID_SETUP.md).
 
 ---
 
