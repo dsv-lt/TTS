@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import argparse
 import re
+from math import gcd
 from pathlib import Path
 
+import numpy as np
 import soundfile as sf  # type: ignore
+from scipy.signal import resample_poly  # type: ignore
 from tqdm import tqdm  # type: ignore
 
 from arknights_dict.text_processor import ArknightsTextProcessor
@@ -56,11 +59,18 @@ def main() -> int:
     filtered = 0
 
     for wav_path in tqdm(wav_files, desc="Транскрибация"):
-        info_audio = sf.info(wav_path)
-        duration = float(info_audio.duration)
+        audio, orig_sr = sf.read(wav_path, dtype="float32")
+        if audio.ndim == 2:
+            audio = audio.mean(axis=1)
+        duration = float(len(audio)) / float(orig_sr)
+        if orig_sr != 16000:
+            div = gcd(orig_sr, 16000)
+            audio_16k = resample_poly(audio, 16000 // div, orig_sr // div).astype(np.float32)
+        else:
+            audio_16k = audio.astype(np.float32)
 
         segments, _ = whisper.transcribe(
-            str(wav_path),
+            audio_16k,
             language=tr_cfg["language"],
             beam_size=int(tr_cfg["beam_size"]),
             vad_filter=False,
