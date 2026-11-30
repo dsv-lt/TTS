@@ -77,7 +77,7 @@ def build_train_command(
     cmd = [
         sys.executable,
         "-m",
-        "piper.train",
+        "pipeline.piper_runner",
         "fit",
         "--data.voice_name",
         str(tr["voice_name"]),
@@ -120,24 +120,6 @@ def build_train_command(
         "--trainer.default_root_dir",
         str(resolve_path(paths["checkpoints_dir"])),
     ]
-
-    if active_mos.lower() == "none":
-        callbacks_json = json.dumps(
-            [
-                {
-                    "class_path": "lightning.pytorch.callbacks.ModelCheckpoint",
-                    "init_args": {
-                        "monitor": "val_mel",
-                        "mode": "min",
-                        "save_top_k": 5,
-                        "save_last": True,
-                        "filename": "epoch={epoch}-val_mel={val_mel:.4f}",
-                        "auto_insert_metric_name": False,
-                    },
-                }
-            ]
-        )
-        cmd.extend(["--trainer.callbacks", callbacks_json])
 
     if active_preset == "low":
         cmd.extend(
