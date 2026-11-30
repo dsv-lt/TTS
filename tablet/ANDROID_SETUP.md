@@ -139,48 +139,96 @@ ls -lh ~/TTS/models/
 
 ---
 
-## Шаг 5. Подключение к системному синтезу речи Android (`TTS Server`)
+## Шаг 5. Подключение к системному синтезу речи Android (`TTS Server 0.9`)
 
 Чтобы вашим голосом говорили встроенные функции Android («Озвучивание при нажатии», браузеры, читалки и т.д.), нужен системный TTS-мост.
 
-1. Скачайте свежий APK **TTS Server** со страницы релизов:
+1. Скачайте последний стабильный APK **TTS Server** (`0.9_202307261647`) со страницы релизов:
    `https://github.com/jing332/tts-server-android/releases`
    Установите APK на устройство.
 
-2. Откройте **TTS Server** → перейдите в раздел **Плагины (Plugins)** → нажмите **«+» / Добавить плагин (JavaScript)**.
+2. Откройте **TTS Server** → на главном экране **System TTS** откройте **верхнее меню** (справа вверху) → выберите **Plugin Manager** *(в левой шторке плагинов нет — там только `System TTS`, `System TTS forwarder`, `Microsoft TTS forwarder` и `Settings`)*. Нажмите **«+»** для добавления нового плагина.
 
 3. Вставьте содержимое файла [`tablet/tts_server_plugin.js`](tts_server_plugin.js) из этого репозитория (или скопируйте блок ниже):
    ```javascript
-   let PluginJS = {
+   var PluginJS = {
        "name": "Arknights Local Piper TTS (Termux)",
        "id": "arknights.local.piper.termux",
        "author": "dsv-lt",
        "description": "Локальный TTS-сервер в Termux (словарь Arknights + RUAccent + Piper ONNX)",
-       "version": 1,
+       "version": 2,
+
        "vars": {
-           baseUrl: { label: "URL локального сервера", hint: "http://127.0.0.1:5000/tts" }
+           baseUrl: {
+               label: "URL локального сервера",
+               hint: "http://127.0.0.1:5000/tts"
+           }
        },
+
        "getAudio": function (text, locale, voice, rate, volume, pitch) {
-           let host = (typeof ttsrv !== "undefined" && ttsrv.userVars && ttsrv.userVars["baseUrl"])
+           var host = (typeof ttsrv !== "undefined" && ttsrv.userVars && ttsrv.userVars["baseUrl"])
                ? ttsrv.userVars["baseUrl"]
                : "http://127.0.0.1:5000/tts";
-           let speed = Number(rate) || 1.0;
-           if (speed > 5.0) speed = speed / 100.0;
+
+           // В TTS Server 0.9 ползунок Rate имеет шкалу 0..100, где 50 = 1.0x
+           var speed = Number(rate);
+           if (isNaN(speed) || speed <= 0) {
+               speed = 1.0;
+           } else if (speed > 5.0) {
+               speed = speed / 50.0;
+           }
            if (speed < 0.4) speed = 0.4;
            if (speed > 2.5) speed = 2.5;
-           let payload = JSON.stringify({ text: String(text || ""), speed: speed });
-           let resp = ttsrv.httpPost(host, payload, {
+
+           var payload = JSON.stringify({
+               text: String(text || ""),
+               speed: speed
+           });
+
+           var headers = {
                "Content-Type": "application/json; charset=utf-8",
                "Accept": "audio/wav"
-           });
-           if (resp.isSuccessful()) return resp.body().byteStream();
+           };
+
+           var resp = ttsrv.httpPost(host, payload, headers);
+           if (resp.isSuccessful()) {
+               return resp.body().byteStream();
+           }
            throw "Local Termux TTS error: HTTP " + resp.code();
        }
    };
-   ```
-   Сохраните плагин и включите его.
 
-4. В главном списке конфигураций **TTS Server** добавьте голос на базе этого плагина (язык: `ru-RU`), затем нажмите кнопку воспроизведения (тест) внутри приложения — должна прозвучать тестовая фраза через сервер в Termux.
+   var EditorJS = {
+       "getAudioSampleRate": function (locale, voice) {
+           return 22050;
+       },
+
+       "isNeedDecode": function (locale, voice) {
+           return true;
+       },
+
+       "getLocales": function () {
+           return ["ru-RU"];
+       },
+
+       "getVoices": function (locale) {
+           return {
+               "vampirum": "Vampirum (Local Piper)"
+           };
+       },
+
+       "onLoadData": function () {},
+       "onLoadUI": function (ctx, linerLayout) {},
+       "onVoiceChanged": function (locale, voice) {}
+   };
+   ```
+   Сохраните плагин и включите его переключателем в списке **Plugin Manager**. После сохранения нажмите появившуюся надпись **`Please click here to set variables`** (красный значок **`1`**), введите `http://127.0.0.1:5000/tts` и сохраните.
+
+4. Вернитесь на главный экран **System TTS**:
+   - Нажмите **`+` → `Add plugin TTS`** → выберите добавленный плагин **Arknights Local Piper TTS (Termux)**.
+   - *(Примечание: в сборке `0.9_202307261647` при открытии экрана `Edit the plugin TTS` всплывает окно `NoSuchMethodException: no such method: onLoadData (PluginTtsEditActivity)` — просто нажмите **OK**, это особенность данной сборки и на выбор голоса или работу TTS не влияет.)*
+   - Убедитесь, что выбраны **Locale: `русский (Россия)`** и **Voice: `Vampirum (Local Piper)`** (`Rate: 50` соответствует скорости `1.0x`, `75` — `1.5x`, `100` — `2.0x`), нажмите кнопку воспроизведения для теста и сохраните голос.
+   - На главном экране **System TTS** **снимите галочки с китайской группы по умолчанию** (`示例-旁白对话BGM` / `Edge` / `bgm`) и оставьте галочку только на добавленном голосе **Vampirum**.
 
 5. Назначьте TTS Server системным движком Android:
    - Откройте **Настройки Android → Специальные возможности → Синтез речи** (или **Система → Язык и ввод → Синтез речи**).
