@@ -163,6 +163,50 @@ class TestArknightsPipeline(unittest.TestCase):
         self.assertEqual(res.returncode, 0, msg=res.stderr)
         self.assertIn("--data.phoneme_type text", res.stdout)
         self.assertIn("--data.phonemes_path", res.stdout)
+        self.assertIn("--model.mos_metric none", res.stdout)
+        self.assertIn("--trainer.check_val_every_n_epoch 5", res.stdout)
+
+        res_low = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "pipeline.05_train_piper",
+                "--dry-run",
+                "--preset",
+                "low",
+                "--warmstart-ckpt",
+                "/tmp/base.ckpt",
+                "--warmstart-mode",
+                "vocoder",
+            ],
+            cwd=str(PROJECT_ROOT),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(res_low.returncode, 0, msg=res_low.stderr)
+        self.assertIn("--model.hidden_channels 128", res_low.stdout)
+        self.assertIn("--model.upsample_initial_channel 128", res_low.stdout)
+        self.assertIn("--model.vocoder_warmstart_ckpt /tmp/base.ckpt", res_low.stdout)
+
+        res_ws = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "pipeline.05_train_piper",
+                "--dry-run",
+                "--warmstart-ckpt",
+                "/tmp/base.ckpt",
+                "--warmstart-mode",
+                "full",
+            ],
+            cwd=str(PROJECT_ROOT),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(res_ws.returncode, 0, msg=res_ws.stderr)
+        self.assertIn("--model.warmstart_ckpt /tmp/base.ckpt", res_ws.stdout)
 
 
 if __name__ == "__main__":

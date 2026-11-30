@@ -50,6 +50,7 @@ export PATH="$PWD/.venv/bin:$PATH"
   ```bash
   python -m pipeline.02_separate_vocals
   ```
+  По умолчанию в `config/pipeline.yaml` включён лимит `max_total_minutes: 60` (60 минут чистой речи более чем достаточно для одного диктора и экономит часы обработки; передать `--max-minutes 0` можно, если нужно обработать все исходники целиком).
   Если на записи слышна реверберация (эхо), добавьте второй проход очистки:
   ```bash
   python -m pipeline.02_separate_vocals --dereverb
@@ -59,13 +60,13 @@ export PATH="$PWD/.venv/bin:$PATH"
   ```bash
   python -m pipeline.03_slice_and_normalize
   ```
-  Режет речь через Silero VAD на фрагменты 2.5–10 сек, переводит в 22050 Гц моно PCM16 и выравнивает громкость. Чтобы очистить старую нарезку перед новым запуском, используйте `--clear`.
+  Режет речь через Silero VAD на фрагменты 2.5–10 сек (до `max_total_minutes`), переводит в 22050 Гц моно PCM16 и выравнивает громкость. Чтобы очистить старую нарезку перед новым запуском, используйте `--clear`.
 
 - **Шаг 04 — Транскрибация и расстановка ударений (`data/dataset/metadata.csv`):**
   ```bash
   python -m pipeline.04_transcribe_and_stress
   ```
-  Создаёт два файла:
+  По умолчанию используется быстрая модель `large-v3-turbo` (`beam_size: 2`). Создаёт два файла:
   - `data/dataset/metadata_raw.csv` — сырой текст из `faster-whisper` (удобно просматривать глазами);
   - `data/dataset/metadata.csv` — нормализованный текст со знаком `+` перед ударными гласными (идёт в обучение).
 
@@ -95,15 +96,27 @@ python -m pipeline.run_dataset_pipeline --from-step 2 --to-step 4
    python -m pipeline.05_train_piper --max-epochs 2
    ```
 
-3. **Полноценное обучение:**
-   ```bash
-   python -m pipeline.05_train_piper
-   ```
+3. **Полноценное обучение (оптимизировано по скорости):**
+   По умолчанию в `config/pipeline.yaml` включены `batch_size: 32`, `max_epochs: 250`, проверка валидации раз в 5 эпох (`check_val_every_n_epoch: 5`) и отключён тяжёлый расчёт UTMOS (`mos_metric: "none"`).
+
+   - **Быстрый старт через warmstart с готового русского голоса (рекомендуется — в разы быстрее, чем с нуля):**
+     ```bash
+     python -m pipeline.05_train_piper --download-base-voice dmitri
+     ```
+     Доступные базовые мужские/женские голоса: `dmitri`, `ruslan`, `irina`. Чекпоинт скачается в `checkpoints/base/`, а вокодер и внутренние слои сразу стартуют с уже обученной русской речи.
+   - **Облегчённая модель с нуля (`--preset low` — меньше каналов и примерно вдвое быстрее эпоха):**
+     ```bash
+     python -m pipeline.05_train_piper --preset low
+     ```
+   - **Обычный запуск `medium` с нуля:**
+     ```bash
+     python -m pipeline.05_train_piper
+     ```
    - Если не хватает видеопамяти (VRAM), уменьшите размер батча:
      ```bash
-     python -m pipeline.05_train_piper --batch-size 8
+     python -m pipeline.05_train_piper --batch-size 16
      ```
-   - Для **продолжения или дообучения** с сохранённого чекпоинта:
+   - Для **продолжения** с сохранённого чекпоинта (или ручного `--warmstart-ckpt`):
      ```bash
      python -m pipeline.05_train_piper --ckpt-path checkpoints/lightning_logs/version_0/checkpoints/last.ckpt
      ```

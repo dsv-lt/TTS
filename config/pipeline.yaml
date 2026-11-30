@@ -18,6 +18,7 @@ audio:
   channels: 1
   min_clip_sec: 2.5
   max_clip_sec: 10.0
+  max_total_minutes: 60
   min_silence_ms: 350
   pad_ms: 120
   target_dbfs: -20.0
@@ -30,11 +31,11 @@ separation:
   output_format: "WAV"
 
 transcription:
-  model: "large-v3"
+  model: "large-v3-turbo"
   language: "ru"
   device: "cuda"
   compute_type: "float16"
-  beam_size: 5
+  beam_size: 2
   min_avg_logprob: -1.0
   max_no_speech_prob: 0.6
   min_chars_per_sec: 3.0
@@ -50,12 +51,17 @@ training:
   voice_name: "vampirum_ru"
   phoneme_type: "text"
   espeak_voice: "ru"
-  batch_size: 16
-  max_epochs: 1000
+  preset: "medium"
+  batch_size: 32
+  max_epochs: 250
   accelerator: "gpu"
   devices: 1
   precision: "bf16-mixed"
-  num_workers: 4
+  num_workers: 6
+  check_val_every_n_epoch: 5
+  mos_metric: "none"
+  warmstart_ckpt: ""
+  warmstart_mode: "full"
   noise_scale: 0.667
   length_scale: 1.0
   noise_w_scale: 0.8

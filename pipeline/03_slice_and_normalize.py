@@ -132,6 +132,12 @@ def main() -> int:
     parser.add_argument("--pad-ms", type=int, default=int(aud["pad_ms"]))
     parser.add_argument("--target-dbfs", type=float, default=float(aud["target_dbfs"]))
     parser.add_argument("--peak-limit", type=float, default=float(aud["peak_limit"]))
+    parser.add_argument(
+        "--max-minutes",
+        type=float,
+        default=float(aud.get("max_total_minutes", 0)),
+        help="Максимум минут нарезанной речи (0 — без ограничения)",
+    )
     parser.add_argument("--clear", action="store_true", help="Очистить папку wavs перед нарезкой")
     args = parser.parse_args()
 
@@ -147,8 +153,12 @@ def main() -> int:
     vad_model = load_silero_vad()
     clip_idx = 1
     total_sec = 0.0
+    max_sec = args.max_minutes * 60.0 if args.max_minutes > 0 else 0.0
 
     for vocal_wav in vocal_files:
+        if max_sec > 0 and total_sec >= max_sec:
+            break
+
         audio, orig_sr = sf.read(vocal_wav, dtype="float32")
         mono = to_mono_float32(audio)
         audio_16k = resample_audio(mono, orig_sr, 16000)
@@ -169,14 +179,18 @@ def main() -> int:
             pad_ms=args.pad_ms,
         )
 
+        saved_from_file = 0
         for st, en in spans:
+            if max_sec > 0 and total_sec >= max_sec:
+                break
             clip = normalize_clip(audio_target[st:en], args.target_dbfs, args.peak_limit)
             out_path = args.output_dir / f"utt_{clip_idx:05d}.wav"
             sf.write(out_path, clip, args.sample_rate, subtype="PCM_16")
             total_sec += len(clip) / args.sample_rate
             clip_idx += 1
+            saved_from_file += 1
 
-        print(f"{vocal_wav.name}: нарезано {len(spans)} клипов")
+        print(f"{vocal_wav.name}: нарезано {saved_from_file} клипов")
 
     print(f"Итого: {clip_idx - 1} клипов, общая длительность {total_sec / 60.0:.2f} мин -> {args.output_dir}")
     return 0
