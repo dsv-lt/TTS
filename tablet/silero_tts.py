@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import io
+import re
+import wave
 from array import array
 from pathlib import Path
 from typing import Any
@@ -12,10 +15,50 @@ try:
 except ImportError:  # pragma: no cover - только для сред без numpy
     np = None  # type: ignore[assignment]
 
-from tablet.onnx_tts import pcm16_to_wav_bytes, split_sentences
 
-
+SENTENCE_SPLIT_RE = re.compile(r"(?<=[.!?…])\s+")
 DEFAULT_SILERO_SPEAKERS = ["aidar", "baya", "eugene", "kseniya", "xenia"]
+
+
+def split_sentences(text: str, max_len: int = 240) -> list[str]:
+    """Разбивает длинный текст на предложения и короткие фразы для низкой задержки."""
+    raw_parts = [p.strip() for p in SENTENCE_SPLIT_RE.split(text.strip()) if p.strip()]
+    chunks: list[str] = []
+    for part in raw_parts:
+        if len(part) <= max_len:
+            chunks.append(part)
+            continue
+        words = part.split()
+        buf: list[str] = []
+        buf_len = 0
+        for w in words:
+            add_len = len(w) + (1 if buf else 0)
+            if buf and buf_len + add_len > max_len:
+                chunks.append(" ".join(buf))
+                buf = [w]
+                buf_len = len(w)
+            else:
+                buf.append(w)
+                buf_len += add_len
+        if buf:
+            chunks.append(" ".join(buf))
+    return chunks
+
+
+def pcm16_to_wav_bytes(pcm: Any, sample_rate: int) -> bytes:
+    """Упаковывает моно PCM16 массив в WAV-байты без внешних зависимостей."""
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sample_rate)
+        if np is not None and isinstance(pcm, np.ndarray):
+            wf.writeframes(pcm.astype(np.int16).tobytes())
+        elif isinstance(pcm, array):
+            wf.writeframes(pcm.tobytes())
+        else:
+            wf.writeframes(array("h", pcm).tobytes())
+    return buf.getvalue()
 
 
 class SileroOnnxTTS:

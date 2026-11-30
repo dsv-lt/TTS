@@ -1,17 +1,14 @@
-# Подробная инструкция по настройке на Android (Termux)
+# Настройка офлайн-TTS на Android (Termux + Silero v5.6 ONNX)
 
-Эта инструкция описывает полный перенос обученной ONNX-модели на Android-устройство и настройку полностью автономной озвучки экрана и текста без интернета и без обращения к ПК.
+Эта инструкция описывает установку полностью автономного русского синтезатора речи (`48 кГц`) со словарём терминов **Arknights** на Android-устройство: работает без интернета и без ПК, без PyTorch и без компиляции Rust.
 
 ---
 
 ## Что понадобится
 
 1. **APK-файл Termux** — с официального GitHub (`termux/termux-app`).
-2. **APK-файл системного TTS-моста** — **TTS Server** (`jing332/tts-server-android`).
-3. **Готовые файлы обученной модели** *(уже включены в репозиторий в папке `models/` и скачиваются вместе с `git clone`)*:
-   - `models/vampirum_ru_int8.onnx` и `models/vampirum_ru_int8.onnx.json` *(рекомендуется для Android — ~18 МБ, работает быстрее на CPU)*
-   - **или** `models/vampirum_ru.onnx` и `models/vampirum_ru.onnx.json` *(полная `fp32`-версия — ~60 МБ)*.
-4. *(Опционально для 100% офлайн-установки без скачивания моделей RUAccent на устройстве)* — папка `cache/ruaccent_turbo3.1` с ПК.
+2. **APK-файл системного TTS-моста** — **TTS Server `0.9_202307261647`** (`jing332/tts-server-android`).
+3. ~200 МБ свободного места для весов `Silero v5.6 ONNX` (`v5_6_ru`, скачиваются один раз командой `silero-onnx`).
 
 ---
 
@@ -19,151 +16,84 @@
 
 > **Важно:** не устанавливайте Termux из Google Play (версия там устарела и не получает обновления пакетов). Также **не смешивайте** сборки из F-Droid и GitHub: все приложения семейства Termux должны быть подписаны одним ключом. Если Termux у вас уже стоял из F-Droid или Google Play — предварительно полностью удалите его.
 
-1. Откройте на Android-устройстве (или скачайте на ПК и перенесите по USB) страницу релизов официального репозитория Termux:
+1. Откройте на Android-устройстве страницу релизов официального репозитория Termux:
    `https://github.com/termux/termux-app/releases`
-2. В самом верхнем (свежем) релизе раскройте список **Assets** и скачайте один из APK-файлов:
-   - **`termux-app_vX.XX.X+github-debug_arm64-v8a.apk`** — оптимальный вариант для современных 64-битных Android-устройств;
-   - **или `termux-app_vX.XX.X+github-debug_universal.apk`** — универсальный пакет (если не уверены в архитектуре).
-3. Нажмите на скачанный `.apk` файл в диспетчере файлов или браузере. Если система запросит разрешение на установку из неизвестных источников для этого приложения — разрешите и завершите установку.
-4. Откройте **Termux** и дождитесь завершения первичной инициализации (`Installing bootstrap packages...`).
-5. Выдайте Termux доступ к общей памяти устройства (папка `Download`), чтобы удобно копировать файлы с ПК:
+2. В самом верхнем релизе раскройте **Assets** и скачайте:
+   - **`termux-app_vX.XX.X+github-debug_arm64-v8a.apk`** — для современных 64-битных Android-устройств;
+   - или **`termux-app_vX.XX.X+github-debug_universal.apk`** — универсальный вариант.
+3. Установите скачанный `.apk` (разрешите установку из неизвестных источников при запросе) и откройте **Termux**.
+4. Выдайте доступ к общей памяти устройства (папка `Download`) для удобного сохранения тестовых WAV:
    ```bash
    termux-setup-storage
    ```
-   В появившемся системном окне нажмите **«Разрешить»**. После этого папка «Загрузки» Android будет доступна в Termux по пути `/sdcard/Download` (и `~/storage/downloads`).
 
 ---
 
-## Шаг 2. Установка Python, библиотек и репозитория
+## Шаг 2. Установка зависимостей и модели Silero v5.6
 
 Выполните по порядку в Termux:
 
-1. Обновите базовые пакеты и установите Python, Git, curl и репозиторий `tur-repo` (в нём лежат готовые скомпилированные пакеты `onnxruntime` и `numpy` под Android ARM64, благодаря чему ничего не придётся компилировать с нуля):
+1. Обновите пакеты и установите Python, Git, curl и репозиторий `tur-repo` (готовые бинарники `onnxruntime` и `numpy` под ARM64):
    ```bash
    pkg update && pkg upgrade -y
    pkg install -y python git curl tur-repo
    pkg install -y python-onnxruntime python-numpy
    ```
-   *(Если `pkg` спросит подтверждение о замене конфигов по умолчанию во время `pkg upgrade`, нажмите `Enter` — выбрать вариант `N`.)*
+   *(Если `pkg upgrade` спросит о замене конфигов по умолчанию, нажмите `Enter` — выбрать `N`.)*
 
-2. Склонируйте проект на устройство:
+2. Склонируйте проект:
    ```bash
    git clone https://github.com/dsv-lt/TTS.git ~/TTS
    cd ~/TTS
    ```
 
-3. **Выберите движок TTS и установите зависимости:**
-
-   - **Рекомендуемый вариант — Silero TTS v5.6 ONNX (48 кГц, 5 чистых студийных русских голосов, БЕЗ компиляции Rust и без `ruaccent`):**
-     Silero v5.6 уже содержит встроенный расстановщик ударений/омографов для обычных русских слов и понимает наш словарь Arknights. Ставится в Termux за 1–2 минуты:
-     ```bash
-     pkg install -y libsndfile
-     pip install num2words soundfile
-     pip install --no-deps "git+https://github.com/some1-in-here/silero-tts-onnx.git@v0.10.0"
-     silero-onnx models download v5_6_ru
-     ```
-     *(Пакет `v5_6_ru` весит ~163 МБ и скачивается один раз с проверкой SHA-256; доступные голоса: `eugene`, `aidar`, `xenia`, `baya`, `kseniya`.)*
-
-   - **Дополнительно — только если хотите использовать кастомный голос Piper (`vampirum_ru*.onnx`) с `RUAccent`:**
-
-     Обычный `pip install ruaccent` в Termux часто падает на сборке Rust-пакета `hf-xet` (его тянет `huggingface_hub >= 1.0`, а `maturin` пытается скачать `rustup`, который не поддерживает `aarch64-unknown-linux-android`). Также `transformers` использует Rust-пакеты `tokenizers` и `safetensors`, для которых на стандартном PyPI нет Android-колёс. Выберите подходящий способ:
-
-   - **Вариант А — быстро, без компиляции (попробуйте первым):**
-     Используйте, если для вашей версии Python в Termux `pkg` или TUR PyPI уже есть готовые бинарники `tokenizers` и `safetensors`. Ограничение `"huggingface_hub<1.0"` полностью убирает проблемный `hf-xet`, а `pyyaml` ставится через `pip`:
-     ```bash
-     pkg install -y python-tokenizers python-safetensors || true
-     pip install --extra-index-url https://termux-user-repository.github.io/pypi/ "huggingface_hub<1.0" "transformers<5.0" ruaccent pyyaml
-     ```
-
-   - **Вариант Б — через нативный Rust в Termux (если Вариант А не нашёл готовые wheel):**
-     Используйте, если на свежем Python (например, `3.14`) Вариант А споткнулся о сборку `tokenizers` / `safetensors` с ошибкой `maturin` / `Target triple not supported by rustup` — системные `rust` и инструменты сборки из `pkg` позволят `pip` собрать их локально без вызова `rustup`:
-     ```bash
-     pkg install -y rust clang binutils make maturin
-     export ANDROID_API_LEVEL=$(getprop ro.build.version.sdk)
-     export PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1
-     export CXXFLAGS="-lpthread -D__ANDROID_API__=${ANDROID_API_LEVEL:-30}"
-     pip install safetensors tokenizers
-     pip install "huggingface_hub<1.0" "transformers<5.0" ruaccent pyyaml
-     ```
-
-   - **Быстрый запуск без `RUAccent` (только со словарём Arknights):**
-     Если нужно сразу проверить голос или не ставить `transformers`/`rust` на устройство, сервер уже работает поверх установленных `python-onnxruntime` и `python-numpy`:
-     ```bash
-     python3 tablet/tts_server.py --model models/vampirum_ru_int8.onnx --no-ruaccent
-     ```
-     *(В этом режиме имена и термины Arknights читаются с правильными ударениями по словарю, но автоматическая расстановка ударений для обычных русских слов отключается.)*
-
----
-
-## Шаг 3. Проверка файлов модели (и перенос своей модели при переобучении)
-
-После `git clone https://github.com/dsv-lt/TTS.git ~/TTS` (Шаг 2) готовые файлы обученной 6-часовой модели **уже лежат в `~/TTS/models/`**. Проверьте их наличие в Termux:
-```bash
-ls -lh ~/TTS/models/
-```
-
-Если вы самостоятельно переобучали модель на ПК (Windows + WSL2) и хотите заменить файлы на свои:
-
-1. На ПК откройте Проводник Windows и перейдите в папку моделей внутри WSL2:
-   ```text
-   \\wsl.localhost\Ubuntu\home\<пользователь_wsl>\.gemini\antigravity\scratch\TTS\models
-   ```
-2. Подключите Android-устройство по USB (режим **«Передача файлов» / MTP**) или передайте файлы любым удобным способом в папку **Download** на устройстве:
-   - `vampirum_ru_int8.onnx`
-   - `vampirum_ru_int8.onnx.json`
-   *(Либо `vampirum_ru.onnx` и `vampirum_ru.onnx.json` — при желании можно скопировать обе пары и сравнить скорость/качество.)*
-
-3. Внутри Termux перенесите файлы из загрузок в папку моделей проекта:
+3. Установите `num2words`, движок `silero-tts-onnx` и скачайте русский пакет `v5_6_ru` (~163 МБ, с проверкой SHA-256):
    ```bash
-   mkdir -p ~/TTS/models
-   cp /sdcard/Download/vampirum_ru* ~/TTS/models/
-   ls -lh ~/TTS/models/
+   pip install num2words
+   pip install --no-deps "git+https://github.com/some1-in-here/silero-tts-onnx.git@v0.10.0"
+   silero-onnx models download v5_6_ru
    ```
+   *(Опционально: если планируете сохранять WAV напрямую через консольную утилиту `silero-onnx -o file.wav`, дополнительно выполните `pkg install -y libsndfile && pip install soundfile`. Для работы самого TTS-сервера это не требуется.)*
 
-4. *(Опционально — полностью без интернета на устройстве)*
-   При первом запуске `RUAccent` с флагом `tiny2.1` (~512 МБ ОЗУ) автоматически скачает свои компактные веса с HuggingFace. Если на устройстве вообще не должно быть интернета или хотите использовать ту же кэшированную модель `turbo3.1`, скопируйте с ПК папку `cache/ruaccent_turbo3.1` в `~/TTS/cache/ruaccent_turbo3.1` и запускайте сервер с переменной `RUACCENT_MODEL=turbo3.1`.
+Доступные студийные голоса в `v5_6_ru`:
+- `eugene` — спокойный мужской (по умолчанию)
+- `aidar` — глубокий мужской
+- `xenia`, `baya`, `kseniya` — женские голоса
 
 ---
 
-## Шаг 4. Запуск и проверка локального TTS-сервера
+## Шаг 3. Запуск и проверка локального TTS-сервера
 
 1. Выдайте права на запуск и стартаните сервер:
+   ```bash
+   cd ~/TTS
+   chmod +x tablet/start_termux.sh
+   ./tablet/start_termux.sh eugene
+   ```
+   Появится строка:
+   `TTS-сервер (Silero v5_6_ru) запущен на http://127.0.0.1:5000 ...`
 
-   - **Режим Silero v5.6 (рекомендуется — чистый студийный звук 48 кГц):**
-     ```bash
-     cd ~/TTS
-     chmod +x tablet/start_termux.sh
-     ./tablet/start_termux.sh silero eugene
-     ```
-     *(Вместо `eugene` можно указать `aidar`, `xenia`, `baya` или `kseniya` — либо переключать голос прямо в настройках плагина `TTS Server`.)*
-
-   - **Режим Piper ONNX (кастомный голос):**
-     ```bash
-     cd ~/TTS
-     chmod +x tablet/start_termux.sh
-     ./tablet/start_termux.sh models/vampirum_ru_int8.onnx
-     ```
-
-   После запуска появится строка `TTS-сервер (silero) запущен на http://127.0.0.1:5000 ...` (или `(piper)`).
-
-2. **Проверка работы (не закрывая первую вкладку Termux):**
-   Смахните от левого края экрана вправо → нажмите **New session** (откроется вторая вкладка) и проверьте:
+2. **Проверка во второй вкладке Termux** (смахните от левого края экрана вправо → **New session**):
    ```bash
    curl http://127.0.0.1:5000/health
    ```
-   Должен вернуться JSON со статусом `"status": "ok"` и количеством форм в словаре Arknights (`dict_entries`).
+   Вернётся JSON со списком доступных голосов и количеством форм в словаре Arknights (`dict_entries`).
 
-3. Проверка генерации речи в WAV:
+3. **Проверка синтеза WAV:**
    ```bash
-   curl -G "http://127.0.0.1:5000/tts" --data-urlencode "text=Доктор, Кальцит и Амия прибыли на Родос Айленд." -o /sdcard/Download/test_android.wav
+   curl -G "http://127.0.0.1:5000/tts" \
+     --data-urlencode "text=Доктор, Кальцит и Амия прибыли на Родос Айленд." \
+     --data-urlencode "speaker=eugene" \
+     --data-urlencode "speed=1.25" \
+     -o /sdcard/Download/test_silero.wav
    ```
-   Откройте `/sdcard/Download/test_android.wav` в любом аудиоплеере на устройстве и убедитесь, что голос звучит чисто и ударения верны.
+   Откройте `/sdcard/Download/test_silero.wav` в любом аудиоплеере и убедитесь в качестве звука.
 
 ---
 
-## Шаг 5. Подключение к системному синтезу речи Android (`TTS Server 0.9`)
+## Шаг 4. Подключение к системному синтезу речи Android (`TTS Server 0.9`)
 
-Чтобы вашим голосом говорили встроенные функции Android («Озвучивание при нажатии», браузеры, читалки и т.д.), нужен системный TTS-мост.
+Чтобы этим голосом говорили встроенные функции Android («Озвучивание при нажатии», браузеры, читалки и т.д.), нужен системный TTS-мост.
 
 1. Скачайте последний стабильный APK **TTS Server** (`0.9_202307261647`) со страницы релизов:
    `https://github.com/jing332/tts-server-android/releases`
@@ -174,11 +104,11 @@ ls -lh ~/TTS/models/
 3. Вставьте содержимое файла [`tablet/tts_server_plugin.js`](tts_server_plugin.js) из этого репозитория (или скопируйте блок ниже):
    ```javascript
    var PluginJS = {
-       "name": "Arknights Local Offline TTS (Termux)",
-       "id": "arknights.local.piper.termux",
+       "name": "Arknights Offline Silero TTS (Termux)",
+       "id": "arknights.local.silero.termux",
        "author": "dsv-lt",
-       "description": "Локальный TTS-сервер в Termux (словарь Arknights + Silero v5.6 / Piper ONNX)",
-       "version": 3,
+       "description": "Локальный TTS-сервер в Termux (словарь Arknights + Silero v5.6 ONNX, 48 кГц)",
+       "version": 4,
 
        "vars": {
            baseUrl: {
@@ -223,7 +153,7 @@ ls -lh ~/TTS/models/
 
    var EditorJS = {
        "getAudioSampleRate": function (locale, voice) {
-           return voice === "vampirum" ? 22050 : 48000;
+           return 48000;
        },
 
        "isNeedDecode": function (locale, voice) {
@@ -240,8 +170,7 @@ ls -lh ~/TTS/models/
                "aidar": "Silero: Айдар (мужской, глубокий)",
                "xenia": "Silero: Ксения (женский)",
                "baya": "Silero: Бая (женский)",
-               "kseniya": "Silero: Ксения-2 (женский)",
-               "vampirum": "Piper: Vampirum (кастомный голос)"
+               "kseniya": "Silero: Ксения-2 (женский)"
            };
        },
 
@@ -250,74 +179,69 @@ ls -lh ~/TTS/models/
        "onVoiceChanged": function (locale, voice) {}
    };
    ```
-   Сохраните плагин и включите его переключателем в списке **Plugin Manager**. После сохранения нажмите появившуюся надпись **`Please click here to set variables`** (красный значок **`1`**), введите `http://127.0.0.1:5000/tts` и сохраните.
+   Сохраните плагин и включите его переключателем в **Plugin Manager**. После сохранения нажмите **`Please click here to set variables`** (красный значок **`1`**), введите `http://127.0.0.1:5000/tts` и сохраните.
 
 4. Вернитесь на главный экран **System TTS**:
-   - Нажмите **`+` → `Add plugin TTS`** → выберите добавленный плагин **Arknights Local Offline TTS (Termux)**.
-   - *(Примечание: в сборке `0.9_202307261647` при открытии экрана `Edit the plugin TTS` всплывает окно `NoSuchMethodException: no such method: onLoadData (PluginTtsEditActivity)` — просто нажмите **OK**, это особенность данной сборки и на выбор голоса или работу TTS не влияет.)*
-   - Выберите **Locale: `русский (Россия)`** и нужный голос из списка **Voice** (например, `Silero: Евгений`, `Silero: Айдар`, `Silero: Ксения` для запущенного режима `silero`, либо `Piper: Vampirum` для режима `piper`). Ползунок `Rate: 50` соответствует скорости `1.0x`, `65–75` — `1.3x–1.5x`, `100` — `2.0x`. Нажмите воспроизведение для теста и сохраните голос.
+   - Нажмите **`+` → `Add plugin TTS`** → выберите плагин **Arknights Offline Silero TTS (Termux)**.
+   - *(Примечание: в сборке `0.9_202307261647` при открытии экрана `Edit the plugin TTS` всплывает окно `NoSuchMethodException: no such method: onLoadData (PluginTtsEditActivity)` — просто нажмите **OK**, это особенность сборки и на работу TTS не влияет.)*
+   - Выберите **Locale: `русский (Россия)`**, любой из 5 голосов **Silero** и комфортный темп (`Rate: 50` = `1.0x`, `60–75` = `1.2x–1.5x`). Проверьте кнопкой воспроизведения и сохраните.
    - На главном экране **System TTS** **снимите галочки с китайской группы по умолчанию** (`示例-旁白对话BGM` / `Edge` / `bgm`) и оставьте галочку только на добавленном голосе.
 
 5. Назначьте TTS Server системным движком Android:
    - Откройте **Настройки Android → Специальные возможности → Синтез речи** (или **Система → Язык и ввод → Синтез речи**).
    - В пункте **Предпочитаемый модуль** выберите **TTS Server**.
-   - Нажмите **«Прослушать пример»**, чтобы убедиться, что система использует ваш голос.
+   - Нажмите **«Прослушать пример»**.
 
 ---
 
-## Шаг 6. Настройка фоновой работы и батареи
-
-Android активно выгружает фоновые процессы ради экономии заряда. Чтобы озвучка не обрывалась во время просмотра видео:
+## Шаг 5. Настройка фоновой работы и батареи
 
 1. **Исключения энергосбережения:**
-   - Откройте **Настройки → Приложения → Termux → Батарея** (или **Настройки → Батарея → Запуск приложений**) → выберите **«Не ограничивать» / «Управление вручную»** и включите автозапуск и работу в фоне.
-   - Повторите то же самое для приложения **TTS Server**.
+   - В **Настройки → Приложения → Termux → Батарея** (и **TTS Server → Батарея**) выберите **«Не ограничивать» / «Управление вручную»** и разрешите работу в фоне.
 2. **Wakelock в Termux:**
-   - Скрипт `start_termux.sh` автоматически вызывает `termux-wake-lock`. Убедитесь, что в шторке уведомлений Android висит постоянное уведомление Termux со статусом `wake lock held`.
-3. **Если на Android 12+ процесс неожиданно завершается с `[Process completed (signal 9)]`:**
-   - Это системный *Phantom Process Killer*. Откройте **Настройки → Для разработчиков** и включите пункт **«Отключить ограничение дочерних процессов»** (*Disable child process restrictions*).
+   - Скрипт `start_termux.sh` автоматически вызывает `termux-wake-lock`. Убедитесь, что в шторке висит уведомление `wake lock held`.
+3. **Android 12+ (`[Process completed (signal 9)]`):**
+   - В **Настройках для разработчиков** включите **«Отключить ограничение дочерних процессов»** (*Disable child process restrictions*).
 
 ---
 
-## Шаг 7. Озвучка текста с YouTube
+## Шаг 6. Озвучка текста с YouTube
 
-- **Если текст «вшит» в само видео (запись сюжета игры):**
+- **Если текст «вшит» в видео (запись сюжета игры):**
   1. Откройте **Настройки → Специальные возможности → Озвучивание при нажатии** (*Select to Speak*).
-  2. Включите сам ярлык (плавающая кнопка на экране), а в **Настройках функции** включите **«Чтение текста на изображениях»** (OCR).
-  3. Во время просмотра видео поставьте ролик на паузу, нажмите плавающую кнопку «Озвучивание при нажатии» и обведите пальцем нужный блок текста — система распознает его и зачитает вашим голосом через локальный сервер в Termux.
-- **Если на видео есть подключаемые субтитры (`CC`):**
-  - В браузере для Android с поддержкой расширений (например, Firefox или Edge Canary) можно установить расширение для озвучки субтитров через системный Android TTS.
+  2. Включите плавающую кнопку и **«Чтение текста на изображениях»** (OCR) в настройках функции.
+  3. На паузе обведите нужный блок текста — он зачитается через Termux.
+- **Если на видео есть субтитры (`CC`):**
+  - Можно использовать браузер Android с расширениями (например, Firefox или Edge Canary) и озвучкой субтитров через системный Android TTS.
 
 ---
 
-## Шаг 8. Пополнение словаря Arknights прямо на устройстве
+## Шаг 7. Пополнение словаря Arknights на устройстве
 
-Все незнакомые слова с заглавной буквы в середине предложений сервер автоматически записывает в `~/TTS/unknown_words.txt`.
+Незнакомые слова с заглавной буквы в середине предложений автоматически записываются в `~/TTS/unknown_words.txt`.
 
-1. Просмотрите накопленные за серию имена:
+1. Просмотрите новые имена:
    ```bash
    cat ~/TTS/unknown_words.txt
    ```
-2. Добавьте новые слова (со знаком `+` перед ударной гласной) в `~/TTS/arknights_dict/base_terms.json` или `replacements.json` и пересоберите словарь *(работает без доп. пакетов; если нужна автогенерация русских падежных форм, предварительно установите `pip install pymorphy3`)*:
+2. Добавьте их (со знаком `+` перед ударной гласной) в `~/TTS/arknights_dict/base_terms.json`, `replacements.json` или `regex_rules.json` и пересоберите словарь *(работает без доп. пакетов; для автогенерации русских падежей опционально поставьте `pip install pymorphy3`)*:
    ```bash
    cd ~/TTS
    python3 arknights_dict/build_dict.py
    ```
-3. Обновите словарь работающего сервера без перезапуска:
+3. Примените правки без перезапуска сервера:
    ```bash
    curl -X POST http://127.0.0.1:5000/reload-dict
    ```
 
 ---
 
-## Шаг 9. Частые проблемы и решения
+## Шаг 8. Частые проблемы и решения
 
 | Проблема | Причина и решение |
 | :--- | :--- |
-| Ошибка «Приложение не установлено» / конфликт подписи при установке Termux с GitHub | Ранее был установлен Termux из F-Droid или Google Play. Полностью удалите старый Termux и установите `.apk` с GitHub заново. |
-| `pip install onnxruntime` пытается компилироваться или не находит wheel | Используйте готовые бинарники Termux: `pkg install tur-repo && pkg install python-onnxruntime python-numpy`. |
-| `Failed to build 'hf-xet'` / `maturin` / `Target triple not supported by rustup` при установке `ruaccent` | Пакет `huggingface_hub >= 1.0` тянет Rust-пакет `hf-xet`. Зафиксируйте `"huggingface_hub<1.0" "transformers<5.0"` (Вариант А в Шаге 2); если под свежий Python всё равно требуется сборка `tokenizers`/`safetensors`, поставьте системный Rust и инструменты сборки `pkg install -y rust clang binutils make maturin` и соберите их с переменными среды из Варианта Б. |
-| Ошибка `dlopen failed: cannot locate symbol "_Py_FalseStruct"` или `ValueError: ... hf_xet` при первом запуске сервера | Стоит битый `hf-xet` под другую ABI-версию Python. Удалите его (`pip uninstall -y hf-xet`) и запускайте с `HF_HUB_DISABLE_XET=1` (уже включено в `tablet/start_termux.sh`). |
-| Ошибка `Connection refused` на `127.0.0.1:5000` | Сервер в Termux не запущен или был закрыт системой. Запустите `./tablet/start_termux.sh models/vampirum_ru_int8.onnx` и проверьте настройки батареи (Шаг 6). |
-| Задержка перед началом речи слишком большая | Используйте квантованную модель `vampirum_ru_int8.onnx` (~19 МБ) вместо полной `vampirum_ru.onnx` (~61 МБ) и модель ударений `tiny2.1`. |
-| Процесс в Termux падает с `signal 9` на Android 12+ | Включите в **Настройках для разработчиков** опцию **«Отключить ограничение дочерних процессов»**. |
+| Конфликт подписи при установке Termux с GitHub | Ранее стоял Termux из F-Droid или Google Play. Полностью удалите старый Termux и установите `.apk` с GitHub заново. |
+| `pip install onnxruntime` пытается компилироваться | Ставьте бинарники Termux: `pkg install tur-repo && pkg install python-onnxruntime python-numpy`. |
+| `No model bundle found for 'v5_6_ru'` при запуске | Выполните однократно `silero-onnx models download v5_6_ru` (при подключённом интернете). |
+| Ошибка `Connection refused` на `127.0.0.1:5000` | Сервер в Termux не запущен или выгружен системой. Запустите `./tablet/start_termux.sh eugene` и проверьте настройки батареи (Шаг 5). |
+| Процесс падает с `signal 9` на Android 12+ | Включите **«Отключить ограничение дочерних процессов»** в настройках разработчика. |
