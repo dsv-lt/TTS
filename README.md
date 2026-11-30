@@ -9,15 +9,16 @@
 - Настроено окружение `.venv` (PyTorch с CUDA 12.8+, `piper-tts` со скомпилированным `monotonic_align`, `audio-separator`, `faster-whisper`, `silero-vad`, `ruaccent`, `pymorphy3`, встроенный `ffmpeg`).
 - Скачаны оба исходных видео с YouTube из [`config/sources.txt`](config/sources.txt) (~6.6 часа аудио в `data/raw/`).
 - Собран словарь Arknights ([`arknights_dict/arknights_stress_dict.json`](arknights_dict/arknights_stress_dict.json), 1211 словоформ + разбор нюансов в [GLOSSARY_GUIDE.md](arknights_dict/GLOSSARY_GUIDE.md)).
-- Подготовлен 60-минутный датасет (**503 клипа**, 57.25 минут) и обучена 250-эпошная модель через warmstart от русского голоса `dmitri/medium` (`val_mel` снизился с `0.5192` до `0.4039`).
-- Модель экспортирована в ONNX (`models/vampirum_ru.onnx` и `models/vampirum_ru_int8.onnx`) и проверена на тестовой фразе с терминами Arknights.
+- Подготовлен полный ~6.6-часовой датасет (**3452 клипа**, `387.43` мин чистой речи) на базе обоих видео и выполнена транскрибация + разметка ударений.
+- Проведено обучение модели Piper VITS (`warmstart` с `dmitri/medium` → 60-минутный этап `epoch=184-val_mel=0.4039.ckpt` → дообучение на всех ~6.6 часах до плато, лучший чекпоинт `epoch=69-val_mel=0.4151.ckpt`).
+- Готовая модель экспортирована и загружена в репозиторий: [`models/vampirum_ru.onnx`](models/vampirum_ru.onnx) (`fp32`), [`models/vampirum_ru_int8.onnx`](models/vampirum_ru_int8.onnx) (`int8`) и тестовый WAV [`models/test_sample.wav`](models/test_sample.wav).
 
 ---
 
 ## Архитектура
 
-1. **ПК с GPU (Linux / Windows WSL2 Ubuntu)** — скачивание видео с YouTube (`yt-dlp`), отделение чистого голоса (`BS-RoFormer` с разбивкой по 5 минут), нарезка по паузам (`Silero VAD`), транскрибация (`faster-whisper large-v3-turbo`), расстановка ударений (`словарь Arknights` + `RUAccent turbo3.1`), обучение лёгкой модели **Piper VITS** напрямую на кириллице со знаком `+` (без `espeak-ng`, который ломает русские ударения) и экспорт в `.onnx`.
-2. **Android-устройство (Termux)** — локальный HTTP-сервер на `127.0.0.1:5000`:
+1. **ПК с GPU (Linux / Windows WSL2 Ubuntu)** — скачивание видео с YouTube (`yt-dlp`), отделение чистого голоса (`BS-RoFormer` с разбивкой по 20-минутным сегментам и 5-минутным чанкам), потоковая нарезка по паузам (`Silero VAD`), транскрибация (`faster-whisper large-v3-turbo`), расстановка ударений (`словарь Arknights` + `RUAccent turbo3.1`), обучение лёгкой модели **Piper VITS** напрямую на кириллице со знаком `+` (без `espeak-ng`, который ломает русские ударения) и экспорт в `.onnx`.
+2. **Android (Termux) и ПК (Intel / AMD CPU)** — локальный HTTP-сервер на `127.0.0.1:5000`:
    - Уровень 1 (`arknights_dict/replacements.json`): латиница и аббревиатуры (`Rhodes Island`, `L.G.D.`, `Dr.`).
    - Уровень 2 (`arknights_dict/regex_rules.json` + `arknights_stress_dict.json`): термины и падежные формы Arknights.
    - Уровень 3 (`RUAccent tiny2.1`): автоударения и восстановление `ё` для остальных русских слов с защитой уже размеченных терминов Arknights.

@@ -1,4 +1,4 @@
-"""Локальный HTTP TTS-сервер для Termux на Honor Pad 10 (127.0.0.1:5000)."""
+"""Локальный HTTP TTS-сервер для Android / ПК (127.0.0.1:5000)."""
 
 from __future__ import annotations
 
@@ -132,7 +132,7 @@ def make_handler(state: TTSServiceState) -> type[BaseHTTPRequestHandler]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description="Локальный HTTP TTS-сервер для Honor Pad 10 (Termux)")
+    parser = argparse.ArgumentParser(description="Локальный HTTP TTS-сервер для Android / ПК")
     parser.add_argument("--model", type=Path, default=PROJECT_ROOT / "models" / "vampirum_ru.onnx")
     parser.add_argument("--config", type=Path, default=None, help="Путь к .onnx.json (по умолчанию <model>.json)")
     parser.add_argument("--dict-dir", type=Path, default=PROJECT_ROOT / "arknights_dict")

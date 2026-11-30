@@ -8,9 +8,9 @@
 
 1. **APK-файл Termux** — с официального GitHub (`termux/termux-app`).
 2. **APK-файл системного TTS-моста** — **TTS Server** (`jing332/tts-server-android`).
-3. **Файлы обученной модели с ПК:**
-   - `vampirum_ru_int8.onnx` и `vampirum_ru_int8.onnx.json` *(рекомендуется для Android — ~19 МБ, работает быстрее на CPU)*
-   - **или** `vampirum_ru.onnx` и `vampirum_ru.onnx.json` *(полная `fp32`-версия — ~61 МБ)*.
+3. **Готовые файлы обученной модели** *(уже включены в репозиторий в папке `models/` и скачиваются вместе с `git clone`)*:
+   - `models/vampirum_ru_int8.onnx` и `models/vampirum_ru_int8.onnx.json` *(рекомендуется для Android — ~18 МБ, работает быстрее на CPU)*
+   - **или** `models/vampirum_ru.onnx` и `models/vampirum_ru.onnx.json` *(полная `fp32`-версия — ~60 МБ)*.
 4. *(Опционально для 100% офлайн-установки без скачивания моделей RUAccent на устройстве)* — папка `cache/ruaccent_turbo3.1` с ПК.
 
 ---
@@ -60,11 +60,18 @@
 
 ---
 
-## Шаг 3. Копирование обученной модели с ПК (Windows + WSL2)
+## Шаг 3. Проверка файлов модели (и перенос своей модели при переобучении)
+
+После `git clone https://github.com/dsv-lt/TTS.git ~/TTS` (Шаг 2) готовые файлы обученной 6-часовой модели **уже лежат в `~/TTS/models/`**. Проверьте их наличие в Termux:
+```bash
+ls -lh ~/TTS/models/
+```
+
+Если вы самостоятельно переобучали модель на ПК (Windows + WSL2) и хотите заменить файлы на свои:
 
 1. На ПК откройте Проводник Windows и перейдите в папку моделей внутри WSL2:
    ```text
-   \\wsl.localhost\Ubuntu\home\tshatmatis\.gemini\antigravity\scratch\TTS\models
+   \\wsl.localhost\Ubuntu\home\<пользователь_wsl>\.gemini\antigravity\scratch\TTS\models
    ```
 2. Подключите Android-устройство по USB (режим **«Передача файлов» / MTP**) или передайте файлы любым удобным способом в папку **Download** на устройстве:
    - `vampirum_ru_int8.onnx`
@@ -192,7 +199,7 @@ Android активно выгружает фоновые процессы рад
    ```bash
    cat ~/TTS/unknown_words.txt
    ```
-2. Добавьте новые слова (со знаком `+` перед ударной гласной) в `~/TTS/arknights_dict/base_terms.json` или `replacements.json` и пересоберите словарь падежей:
+2. Добавьте новые слова (со знаком `+` перед ударной гласной) в `~/TTS/arknights_dict/base_terms.json` или `replacements.json` и пересоберите словарь *(работает без доп. пакетов; если нужна автогенерация русских падежных форм, предварительно установите `pip install pymorphy3`)*:
    ```bash
    cd ~/TTS
    python3 arknights_dict/build_dict.py

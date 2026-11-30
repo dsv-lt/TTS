@@ -1,6 +1,6 @@
 # Datasets, audio, and generated artifacts
 data/
-models/
+models/*
 checkpoints/
 lightning_logs/
 cache/
@@ -33,3 +33,10 @@ unknown_words.txt
 
 # Keep dictionary JSONs tracked!
 !arknights_dict/*.json
+
+# Keep exported pretrained ONNX models and smoke-test sample tracked
+!models/vampirum_ru.onnx
+!models/vampirum_ru.onnx.json
+!models/vampirum_ru_int8.onnx
+!models/vampirum_ru_int8.onnx.json
+!models/test_sample.wav

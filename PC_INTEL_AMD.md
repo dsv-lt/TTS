@@ -2,15 +2,17 @@
 
 Для запуска **уже обученной** ONNX-модели (`vampirum_ru.onnx` или `vampirum_ru_int8.onnx`) **не нужны** видеокарта NVIDIA, CUDA, PyTorch или переобучение.
 
-Существующий сервер [`tablet/tts_server.py`](tablet/tts_server.py) работает через **ONNX Runtime** на любом процессоре **Intel** или **AMD** (включая ноутбуки со встроенной графикой Intel Iris Xe / Arc / UHD и AMD Radeon 680M / 780M / 880M / 890M / Vega) — синтез речи занимает доли секунды.
+Существующий сервер [`tablet/tts_server.py`](tablet/tts_server.py) работает через **ONNX Runtime** на любом процессоре **Intel** или **AMD** (включая ноутбуки со встроенной графикой) — синтез речи занимает доли секунды.
 
 ---
 
-## 1. Что нужно перенести с ПК, где обучалась модель
+## 1. Где взять обученную модель
 
-Файлы моделей не хранятся в Git (`models/` в `.gitignore`). Скопируйте готовую пару файлов в папку `models/` в корне проекта:
-- `models/vampirum_ru.onnx` и `models/vampirum_ru.onnx.json`
-- *(или облегчённую версию: `models/vampirum_ru_int8.onnx` и `models/vampirum_ru_int8.onnx.json`)*
+Готовая модель (обученная на ~6.6 часах речи) **уже включена в репозиторий Git** и скачивается автоматически при `git clone`:
+- `models/vampirum_ru.onnx` и `models/vampirum_ru.onnx.json` *(полная `fp32`-версия, ~60 МБ)*
+- `models/vampirum_ru_int8.onnx` и `models/vampirum_ru_int8.onnx.json` *(облегчённая `int8`-версия, ~18 МБ)*
+
+Ручное копирование в `models/` понадобится только в том случае, если вы самостоятельно переобучите модель на другом голосе на ПК с GPU и захотите перенести её на этот компьютер.
 
 ---
 
@@ -75,9 +77,10 @@ python tablet/tts_server.py --model models/vampirum_ru_int8.onnx --threads 4
      ```
    - В Windows PowerShell (сохранить в `test.wav`):
      ```powershell
+     $body = [System.Text.Encoding]::UTF8.GetBytes('{"text": "Доктор, Кальцит и Амия прибыли на Родос Айленд.", "speed": 1.0}')
      Invoke-WebRequest -Method Post -Uri "http://127.0.0.1:5000/tts" `
        -ContentType "application/json; charset=utf-8" `
-       -Body '{"text": "Доктор, Кальцит и Амия прибыли на Родос Айленд.", "speed": 1.0}' `
+       -Body $body `
        -OutFile test.wav
      ```
    - В Linux (`curl`):
@@ -87,7 +90,7 @@ python tablet/tts_server.py --model models/vampirum_ru_int8.onnx --threads 4
        -d '{"text": "Доктор, Кальцит и Амия прибыли на Родос Айленд.", "speed": 1.0}' \
        --output test.wav
      ```
-3. **Перезагрузка словаря Arknights без перезапуска сервера** (после правок и `python arknights_dict/build_dict.py`):
+3. **Перезагрузка словаря Arknights без перезапуска сервера** (после правок и `python arknights_dict/build_dict.py` — сам скрипт работает сразу, а для автоматической генерации русских падежных форм новых терминов опционально установите `pip install pymorphy3`):
    ```bash
    curl -X POST http://127.0.0.1:5000/reload-dict
    ```

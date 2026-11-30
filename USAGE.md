@@ -9,8 +9,8 @@
 - **Окружение и инструменты (`.venv` в WSL2 Ubuntu):** установлены PyTorch с CUDA 12.8, `piper-tts` со скомпилированным расширением `monotonic_align`, `audio-separator`, `faster-whisper`, `silero-vad`, `ruaccent`, `pymorphy3` и встроенный `ffmpeg`.
 - **Исходные аудиодорожки с YouTube (`data/raw/`):** скачаны оба видео из [`config/sources.txt`](config/sources.txt) (`0RcE-qLrWPs.wav` — 98.4 мин, `LM85Q9eN9PE.wav` — 299.3 мин, суммарно ~6.6 часов).
 - **Словарь произношения Arknights (`arknights_dict/`):** собрано 1211 падежных форм в `arknights_stress_dict.json`, исправлен конфликт омонима «ли» и добавлен подробный разбор в [`GLOSSARY_GUIDE.md`](arknights_dict/GLOSSARY_GUIDE.md).
-- **Подготовка 60-минутного датасета:** выделен чистый вокал (`data/vocals/0RcE-qLrWPs_vocals.wav`), нарезаны **503 аудиоклипа** (57.25 минут) и выполнена транскрибация + расстановка ударений в `data/dataset/metadata.csv`.
-- **Обучение и экспорт (60-минутная модель):** выполнено 250 эпох warmstart-обучения с русского базового чекпоинта `dmitri/medium` (`val_mel` снизился с `0.5192` до `0.4039`), модель экспортирована в `models/vampirum_ru.onnx` и `models/vampirum_ru_int8.onnx` с тестовой озвучкой `models/test_sample.wav`.
+- **Подготовка полного ~6.6-часового датасета:** после первого 60-минутного прогона (`503` клипа, `epoch=184-val_mel=0.4039.ckpt`, архивирован локально в `models/archive_60m/`) выполнен прогон обоих видео (`data/raw/`) с разбивкой на 20-минутные сегменты, потоковой VAD-нарезкой (**3452 клипа**, `387.43` минут) и транскрибацией + расстановкой ударений в `data/dataset/metadata.csv`.
+- **Обучение и экспорт (~6.6-часовая модель):** выполнено дообучение (`warmstart` с чекпоинта 60-минутной модели при `--num-workers 0 --batch-size 8`), лучший чекпоинт на плато — `epoch=69-val_mel=0.4151.ckpt`. Финальные [`models/vampirum_ru.onnx`](models/vampirum_ru.onnx), [`models/vampirum_ru_int8.onnx`](models/vampirum_ru_int8.onnx) и [`models/test_sample.wav`](models/test_sample.wav) экспортированы и загружены в Git-репозиторий.
 
 ---
 
@@ -46,7 +46,7 @@
 2. **Прослушать тестовый WAV и забрать файлы моделей из Проводника Windows:**
    Откройте в адресной строке Проводника Windows:
    ```text
-   \\wsl.localhost\Ubuntu\home\tshatmatis\.gemini\antigravity\scratch\TTS\models
+   \\wsl.localhost\Ubuntu\home\<пользователь_wsl>\.gemini\antigravity\scratch\TTS\models
    ```
    Оттуда можно сразу прослушать `test_sample.wav` или скопировать `vampirum_ru.onnx` / `vampirum_ru_int8.onnx` и соответствующие `.onnx.json` на Android-устройство по USB.
 
@@ -86,7 +86,7 @@
   ```bash
   python -m pipeline.02_separate_vocals
   ```
-  По умолчанию в `config/pipeline.yaml` включён лимит `max_total_minutes: 60` (передайте `--max-minutes 0`, чтобы обработать все исходники целиком). Скрипт режет длинные файлы на 5-минутные чанки (`--chunk_duration 300`), чтобы не переполнять ОЗУ.
+  По умолчанию в `config/pipeline.yaml` включён лимит `max_total_minutes: 60` (передайте `--max-minutes 0`, чтобы обработать все исходники целиком). Скрипт режет длинные файлы внешне на 20-минутные сегменты (`--segment-minutes 20`, удобно для докачки) и по 5 минут внутри `audio-separator`, чтобы не переполнять ОЗУ.
   Если на записи слышна реверберация (эхо), добавьте второй проход очистки:
   ```bash
   python -m pipeline.02_separate_vocals --dereverb
@@ -96,7 +96,7 @@
   ```bash
   python -m pipeline.03_slice_and_normalize --clear
   ```
-  Режет речь через Silero VAD на фрагменты 2.5–10 сек (до `max_total_minutes`), переводит в 22050 Гц моно PCM16 и выравнивает громкость. Флаг `--clear` очищает старую нарезку перед новым запуском.
+  Режет речь через Silero VAD потоковыми блоками (`--block-minutes 10`) на фрагменты 2.5–10 сек (до `max_total_minutes`), переводит в 22050 Гц моно PCM16 и выравнивает громкость. Флаг `--clear` очищает старую нарезку перед новым запуском.
 
 - **Шаг 04 — Транскрибация и расстановка ударений (`data/dataset/metadata.csv`):**
   Перед запуском в WSL2 пробросьте пути к CUDA-библиотекам `cublas`/`cudnn` из `.venv` (чтобы `faster-whisper` гарантированно нашёл их) и при наличии локального кэша моделей используйте `HF_HUB_OFFLINE=1`:
@@ -157,26 +157,25 @@ python -m pipeline.run_dataset_pipeline --from-step 2 --to-step 4
 
 ---
 
-## 6. Как позже обучить модель на все ~6 часов записи
+## 6. Переобучение или дообучение на полном 6-часовом датасете
 
-Оба исходных WAV уже лежат в `data/raw/` (~6.6 часа суммарно), поэтому повторно скачивать с YouTube ничего не нужно. Чтобы не затереть текущую 60-минутную модель:
+Полный ~6.6-часовой датасет (`3452` клипа) уже собран и обучен в этом проекте (`epoch=69-val_mel=0.4151.ckpt`). Если вам нужно повторить полный цикл с нуля (например, на новом голосе или после `--dereverb`):
 
-1. **Сохраните текущую 60-минутную модель и чекпоинты:**
+1. **Сохраните текущую модель и чекпоинты (при необходимости):**
    ```bash
-   mkdir -p models/archive_60m
-   cp models/vampirum_ru*.onnx models/vampirum_ru*.onnx.json models/archive_60m/
-   mv checkpoints/lightning_logs/version_0 checkpoints/lightning_logs/run_60m
+   mkdir -p models/archive_prev
+   cp models/vampirum_ru*.onnx models/vampirum_ru*.onnx.json models/archive_prev/
    ```
 
-2. **Очистите вокал для всех ~6 часов (шаг 2 с `--max-minutes 0`):**
+2. **Очистите вокал для всех исходников (шаг 2 с `--max-minutes 0 --segment-minutes 20`):**
    ```bash
-   python -m pipeline.02_separate_vocals --max-minutes 0 --force
+   python -m pipeline.02_separate_vocals --max-minutes 0 --segment-minutes 20
    ```
-   *(Ориентировочное время: ~2.5–3 часа на GPU. Можно дополнительно добавить `--dereverb`, если нужно убрать эхо.)*
+   *(Уже обработанные 20-минутные сегменты автоматически пропускаются; для принудительной перезаписи добавьте `--force`, от эха — `--dereverb`.)*
 
-3. **Нарежьте и нормализуйте весь объём (шаг 3):**
+3. **Нарежьте и нормализуйте весь объём потоково (шаг 3):**
    ```bash
-   python -m pipeline.03_slice_and_normalize --clear --max-minutes 0
+   python -m pipeline.03_slice_and_normalize --clear --max-minutes 0 --block-minutes 10
    ```
 
 4. **Транскрибируйте и разметьте ударения (шаг 4):**
@@ -187,15 +186,15 @@ python -m pipeline.run_dataset_pipeline --from-step 2 --to-step 4
    *(Ориентировочное время для ~6 часов: ~12–15 минут.)*
 
 5. **Запустите обучение на полном датасете (шаг 5):**
-   При увеличении датасета в 6 раз каждая эпоха содержит в 6 раз больше шагов, поэтому **120–150 эпох** обычно достаточно. Можно стартовать либо с базового `dmitri`, либо (ещё быстрее) с лучшего чекпоинта 60-минутной модели:
+   При 4 ГБ ОЗУ в WSL2 на 6-часовом датасете рекомендуется передавать `--num-workers 0 --batch-size 8`, чтобы отключить постоянные воркеры обучения и валидации и не ловить OOM (`SIGKILL: 9`):
    ```bash
    mkdir -p logs
    nohup python -u -m pipeline.05_train_piper \
-     --warmstart-ckpt checkpoints/lightning_logs/run_60m/checkpoints/epoch=184-val_mel=0.4039.ckpt \
-     --max-epochs 150 > logs/train_full6h.log 2>&1 &
+     --download-base-voice dmitri \
+     --num-workers 0 --batch-size 8 --max-epochs 120 > logs/train_full6h.log 2>&1 &
    tail -f logs/train_full6h.log
    ```
-   *(Если в `.wslconfig` увеличена ОЗУ до 12+ ГБ, можно добавить `--batch-size 32 --num-workers 4` для ускорения эпох.)*
+   *(Если в `.wslconfig` увеличена ОЗУ до 12+ ГБ, можно оставить `--batch-size 16 --num-workers 2` или поднять их для ускорения эпох.)*
 
 6. **Экспортируйте обновлённую модель (шаг 6):**
    ```bash
@@ -212,7 +211,7 @@ HF_HUB_OFFLINE=1 python -m pipeline.06_export_onnx --quantize-int8
 
 # Или экспорт конкретного чекпоинта:
 HF_HUB_OFFLINE=1 python -m pipeline.06_export_onnx \
-  --checkpoint checkpoints/lightning_logs/version_0/checkpoints/epoch=184-val_mel=0.4039.ckpt \
+  --checkpoint checkpoints/lightning_logs/version_1/checkpoints/epoch=69-val_mel=0.4151.ckpt \
   --quantize-int8
 ```
 
@@ -255,6 +254,7 @@ curl -X POST http://127.0.0.1:5000/reload-dict
    - `http://127.0.0.1:5000/health` — статус сервера и число форм в словаре;
    - `http://127.0.0.1:5000/tts?text=Доктор+и+Кальцит+на+Родос+Айленд` — синтез WAV.
 4. Полная настройка Termux, системного TTS-моста, работы в фоне и озвучки текста с YouTube описана в [`tablet/ANDROID_SETUP.md`](tablet/ANDROID_SETUP.md).
+5. Запуск готовой ONNX-модели на ПК с процессорами Intel и AMD (без CUDA и переобучения) описан в [`PC_INTEL_AMD.md`](PC_INTEL_AMD.md).
 
 ---
 
