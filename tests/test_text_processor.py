@@ -165,6 +165,7 @@ class TestArknightsPipeline(unittest.TestCase):
         self.assertIn("--data.phonemes_path", res.stdout)
         self.assertIn("--model.mos_metric none", res.stdout)
         self.assertIn("--trainer.check_val_every_n_epoch 5", res.stdout)
+        self.assertIn("--trainer.callbacks", res.stdout)
 
         res_low = subprocess.run(
             [
