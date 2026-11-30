@@ -64,12 +64,13 @@
      ```
 
    - **Вариант Б — через нативный Rust в Termux (если Вариант А не нашёл готовые wheel):**
-     Используйте, если на свежем Python (например, `3.14`) Вариант А споткнулся о сборку `tokenizers` / `safetensors` с ошибкой `maturin` / `Target triple not supported by rustup` — системные `rust` и `maturin` из `pkg` соберут их локально на устройстве без повторной компиляции `maturin`:
+     Используйте, если на свежем Python (например, `3.14`) Вариант А споткнулся о сборку `tokenizers` / `safetensors` с ошибкой `maturin` / `Target triple not supported by rustup` — системные `rust` и инструменты сборки из `pkg` позволят `pip` собрать их локально без вызова `rustup`:
      ```bash
      pkg install -y rust clang binutils make maturin
-     ANDROID_API_LEVEL=$(getprop ro.build.version.sdk)
-     PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1 CXXFLAGS="-lpthread -D__ANDROID_API__=${ANDROID_API_LEVEL:-30}" \
-       pip install --no-build-isolation safetensors tokenizers
+     export ANDROID_API_LEVEL=$(getprop ro.build.version.sdk)
+     export PYO3_USE_ABI3_FORWARD_COMPATIBILITY=1
+     export CXXFLAGS="-lpthread -D__ANDROID_API__=${ANDROID_API_LEVEL:-30}"
+     pip install safetensors tokenizers
      pip install "huggingface_hub<1.0" "transformers<5.0" ruaccent pyyaml
      ```
 
@@ -239,7 +240,7 @@ Android активно выгружает фоновые процессы рад
 | :--- | :--- |
 | Ошибка «Приложение не установлено» / конфликт подписи при установке Termux с GitHub | Ранее был установлен Termux из F-Droid или Google Play. Полностью удалите старый Termux и установите `.apk` с GitHub заново. |
 | `pip install onnxruntime` пытается компилироваться или не находит wheel | Используйте готовые бинарники Termux: `pkg install tur-repo && pkg install python-onnxruntime python-numpy`. |
-| `Failed to build 'hf-xet'` / `maturin` / `Target triple not supported by rustup` при установке `ruaccent` | Пакет `huggingface_hub >= 1.0` тянет Rust-пакет `hf-xet`. Зафиксируйте `"huggingface_hub<1.0" "transformers<5.0"` (Вариант А в Шаге 2); если под свежий Python всё равно требуется сборка `tokenizers`/`safetensors`, поставьте нативный компилятор `pkg install -y rust clang binutils make maturin` и соберите их с `--no-build-isolation` (Вариант Б). |
+| `Failed to build 'hf-xet'` / `maturin` / `Target triple not supported by rustup` при установке `ruaccent` | Пакет `huggingface_hub >= 1.0` тянет Rust-пакет `hf-xet`. Зафиксируйте `"huggingface_hub<1.0" "transformers<5.0"` (Вариант А в Шаге 2); если под свежий Python всё равно требуется сборка `tokenizers`/`safetensors`, поставьте системный Rust и инструменты сборки `pkg install -y rust clang binutils make maturin` и соберите их с переменными среды из Варианта Б. |
 | Ошибка `Connection refused` на `127.0.0.1:5000` | Сервер в Termux не запущен или был закрыт системой. Запустите `./tablet/start_termux.sh models/vampirum_ru_int8.onnx` и проверьте настройки батареи (Шаг 6). |
 | Задержка перед началом речи слишком большая | Используйте квантованную модель `vampirum_ru_int8.onnx` (~19 МБ) вместо полной `vampirum_ru.onnx` (~61 МБ) и модель ударений `tiny2.1`. |
 | Процесс в Termux падает с `signal 9` на Android 12+ | Включите в **Настройках для разработчиков** опцию **«Отключить ограничение дочерних процессов»**. |
