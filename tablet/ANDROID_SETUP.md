@@ -31,7 +31,11 @@
 
 ## Шаг 2. Установка зависимостей и модели Silero v5.6
 
-Выполните по порядку в Termux:
+Быстрый вариант одной командой после `git clone https://github.com/dsv-lt/TTS.git ~/TTS && cd ~/TTS`:
+```bash
+bash tablet/setup_termux.sh
+```
+Скрипт автоматически поставит `python-onnxruntime`, `python-numpy`, `num2words`, `silero-tts-onnx` и скачает модель `v5_6_ru` (если она ещё не загружена). Либо выполните шаги вручную:
 
 1. Обновите пакеты и установите Python, Git, curl и репозиторий `tur-repo` (готовые бинарники `onnxruntime` и `numpy` под ARM64):
    ```bash
@@ -70,6 +74,7 @@
    chmod +x tablet/start_termux.sh
    ./tablet/start_termux.sh eugene
    ```
+   *(Чтобы в диалогах вида `Кальцит: ...` / `Доктор: ...` голос автоматически переключался на мужской/женский по [`arknights_dict/character_voices.json`](../arknights_dict/character_voices.json), добавьте `--auto-speaker`: `./tablet/start_termux.sh eugene --auto-speaker`.)*
    Появится строка:
    `TTS-сервер (Silero v5_6_ru) запущен на http://127.0.0.1:5000 ...`
 

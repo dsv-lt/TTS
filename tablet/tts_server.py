@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import argparse
+from collections import OrderedDict
 import json
+import re
 import sys
 import threading
 from http import HTTPStatus
@@ -21,13 +23,83 @@ from arknights_dict.text_processor import ArknightsTextProcessor  # noqa: E402
 from tablet.silero_tts import SileroOnnxTTS  # noqa: E402
 
 
-class TTSServiceState:
-    """Потокобезопасное состояние сервера (Silero ONNX + процессор словаря Arknights)."""
+DIALOGUE_PREFIX_RE = re.compile(r"^\s*([А-ЯЁа-яёA-Za-z'\s.-]{2,28})\s*:\s*(.+)$", re.DOTALL)
 
-    def __init__(self, tts: SileroOnnxTTS, processor: ArknightsTextProcessor) -> None:
+
+def load_character_voices(path: Path | None) -> dict[str, str]:
+    """Загружает карту 'имя персонажа -> голос Silero'."""
+    if path is None or not path.exists():
+        return {}
+    with path.open("r", encoding="utf-8") as f:
+        raw = json.load(f)
+    return {str(k).strip().lower(): str(v).strip() for k, v in raw.items() if str(k).strip() and str(v).strip()}
+
+
+class TTSServiceState:
+    """Потокобезопасное состояние сервера (Silero ONNX + словарь Arknights + LRU-кэш)."""
+
+    def __init__(
+        self,
+        tts: SileroOnnxTTS,
+        processor: ArknightsTextProcessor,
+        cache_size: int = 128,
+        auto_speaker: bool = False,
+        character_voices_path: Path | None = None,
+    ) -> None:
         self.tts = tts
         self.processor = processor
+        self.cache_size = max(0, int(cache_size))
+        self.auto_speaker = auto_speaker
+        self.character_voices_path = character_voices_path
+        self.character_voices: dict[str, str] = load_character_voices(character_voices_path)
+        self._cache: OrderedDict[tuple[str, float, str], bytes] = OrderedDict()
         self.lock = threading.Lock()
+
+    def reload_dictionaries(self) -> int:
+        """Перезагружает словарь ударений и карту персонажей, сбрасывая кэш аудио."""
+        with self.lock:
+            self.processor.reload()
+            self.character_voices = load_character_voices(self.character_voices_path)
+            self._cache.clear()
+            return len(self.processor.stress_dict)
+
+    def resolve_dialogue_speaker(self, text: str, explicit_speaker: str | None) -> tuple[str, str | None]:
+        """Если включён auto_speaker и строка начинается с 'Имя: ...', подставляет голос персонажа."""
+        if not self.auto_speaker:
+            return text, explicit_speaker
+
+        match = DIALOGUE_PREFIX_RE.match(text)
+        if not match:
+            return text, explicit_speaker
+
+        raw_name, body = match.group(1).strip(), match.group(2).strip()
+        if not body:
+            return text, explicit_speaker
+
+        mapped = self.character_voices.get(raw_name.lower())
+        if mapped:
+            return body, mapped
+        return text, explicit_speaker
+
+    def synthesize_cached(self, text: str, speed: float, speaker: str | None) -> bytes:
+        """Готовит текст, проверяет LRU-кэш и при промахе синтезирует WAV."""
+        safe_speed = round(max(0.4, min(2.5, speed)), 2)
+        with self.lock:
+            clean_text, routed_speaker = self.resolve_dialogue_speaker(text, speaker)
+            active_speaker = self.tts.resolve_speaker(routed_speaker)
+            prepared = self.processor.process(clean_text, allowed_chars=self.tts.allowed_chars)
+            cache_key = (prepared, safe_speed, active_speaker)
+
+            if self.cache_size > 0 and cache_key in self._cache:
+                self._cache.move_to_end(cache_key)
+                return self._cache[cache_key]
+
+            wav_bytes = self.tts.synthesize_wav_bytes(prepared, speed=safe_speed, speaker=active_speaker)
+            if self.cache_size > 0:
+                self._cache[cache_key] = wav_bytes
+                while len(self._cache) > self.cache_size:
+                    self._cache.popitem(last=False)
+            return wav_bytes
 
 
 def make_handler(state: TTSServiceState) -> type[BaseHTTPRequestHandler]:
@@ -47,32 +119,32 @@ def make_handler(state: TTSServiceState) -> type[BaseHTTPRequestHandler]:
             self.end_headers()
             self.wfile.write(wav_bytes)
 
+        def _health_payload(self) -> dict[str, Any]:
+            return {
+                "status": "ok",
+                "engine": "silero",
+                "model": str(state.tts.model_path),
+                "sample_rate": state.tts.sample_rate,
+                "speaker": state.tts.default_speaker,
+                "speakers": state.tts.speakers,
+                "auto_speaker": state.auto_speaker,
+                "character_voices": len(state.character_voices),
+                "dict_entries": len(state.processor.stress_dict),
+                "cache_items": len(state._cache),
+                "endpoints": ["GET /", "GET /health", "GET|POST /tts", "POST /reload-dict"],
+            }
+
         def _synthesize_response(self, text: str, speed: float, speaker: str | None = None) -> None:
             if not text.strip():
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": "Параметр text пуст"})
                 return
-
-            safe_speed = max(0.4, min(2.5, speed))
-            with state.lock:
-                prepared = state.processor.process(text, allowed_chars=state.tts.allowed_chars)
-                wav_bytes = state.tts.synthesize_wav_bytes(prepared, speed=safe_speed, speaker=speaker)
+            wav_bytes = state.synthesize_cached(text, speed=speed, speaker=speaker)
             self._send_wav(wav_bytes)
 
         def do_GET(self) -> None:  # noqa: N802
             parsed = urlparse(self.path)
-            if parsed.path == "/health":
-                self._send_json(
-                    HTTPStatus.OK,
-                    {
-                        "status": "ok",
-                        "engine": "silero",
-                        "model": str(state.tts.model_path),
-                        "sample_rate": state.tts.sample_rate,
-                        "speaker": state.tts.default_speaker,
-                        "speakers": state.tts.speakers,
-                        "dict_entries": len(state.processor.stress_dict),
-                    },
-                )
+            if parsed.path in {"/", "/health"}:
+                self._send_json(HTTPStatus.OK, self._health_payload())
                 return
 
             if parsed.path == "/tts":
@@ -91,9 +163,7 @@ def make_handler(state: TTSServiceState) -> type[BaseHTTPRequestHandler]:
         def do_POST(self) -> None:  # noqa: N802
             parsed = urlparse(self.path)
             if parsed.path == "/reload-dict":
-                with state.lock:
-                    state.processor.reload()
-                    count = len(state.processor.stress_dict)
+                count = state.reload_dictionaries()
                 self._send_json(HTTPStatus.OK, {"status": "reloaded", "dict_entries": count})
                 return
 
@@ -158,6 +228,18 @@ def main() -> int:
         help="Экономичный режим ОЗУ для ONNX-сессий Silero",
     )
     parser.add_argument("--dict-dir", type=Path, default=PROJECT_ROOT / "arknights_dict")
+    parser.add_argument(
+        "--character-voices",
+        type=Path,
+        default=PROJECT_ROOT / "arknights_dict" / "character_voices.json",
+        help="JSON с привязкой имён персонажей к голосам Silero",
+    )
+    parser.add_argument(
+        "--auto-speaker",
+        action="store_true",
+        help="Автоматически переключать голос по префиксу 'Имя: текст'",
+    )
+    parser.add_argument("--cache-size", type=int, default=128, help="Размер LRU-кэша фраз (0 — отключить)")
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=5000)
     parser.add_argument(
@@ -179,12 +261,18 @@ def main() -> int:
         use_ruaccent=False,
         unknown_words_log=args.unknown_log,
     )
-    state = TTSServiceState(tts=tts, processor=processor)
+    state = TTSServiceState(
+        tts=tts,
+        processor=processor,
+        cache_size=args.cache_size,
+        auto_speaker=args.auto_speaker,
+        character_voices_path=args.character_voices,
+    )
 
     server = ThreadingHTTPServer((args.host, args.port), make_handler(state))
     print(
         f"TTS-сервер (Silero {args.silero_version}) запущен на http://{args.host}:{args.port} "
-        f"(голос: {tts.default_speaker}, словарь: {len(processor.stress_dict)} форм)"
+        f"(голос: {tts.default_speaker}, автоголос: {args.auto_speaker}, словарь: {len(processor.stress_dict)} форм)"
     )
     try:
         server.serve_forever()

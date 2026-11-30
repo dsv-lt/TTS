@@ -1,4 +1,4 @@
-"""Модульные тесты словаря Arknights, движка Silero ONNX и локального HTTP-сервера."""
+"""Модульные тесты словаря Arknights, OCR-очистки, движка Silero ONNX и локального HTTP-сервера."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ import threading
 import unittest
 import urllib.request
 import wave
+from http.server import ThreadingHTTPServer
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
@@ -18,10 +19,25 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from arknights_dict.build_dict import build_stress_dictionary  # noqa: E402
-from arknights_dict.text_processor import ArknightsTextProcessor  # noqa: E402
+from arknights_dict.text_processor import (  # noqa: E402
+    ArknightsTextProcessor,
+    clean_ocr_text,
+    transliterate_latin_word,
+)
 from tablet.silero_tts import SileroOnnxTTS  # noqa: E402
 from tablet.tts_server import TTSServiceState, make_handler  # noqa: E402
-from http.server import ThreadingHTTPServer  # noqa: E402
+
+
+VOWELS = set("аеёиоуыэюяАЕЁИОУЫЭЮЯ")
+COMMON_RU_HOMONYMS = {
+    "ли", "он", "она", "мы", "вы", "ты", "не", "ни", "но", "да", "за", "на",
+    "по", "от", "до", "из", "под", "над", "при", "без", "про", "для", "как",
+    "так", "вот", "тут", "там", "уже", "ещё", "или", "что", "кто", "где",
+    "если", "все", "это", "тот", "мой", "сам", "один", "мир", "день", "ночь",
+    "год", "час", "дом", "путь", "свет", "тьма", "жизнь", "смерть", "сила",
+    "кровь", "огонь", "вода", "земля", "небо", "город", "война", "враг",
+    "друг", "бой", "меч", "щит", "царь", "король", "суд", "закон", "сон",
+}
 
 
 class _MockAccentizer:
@@ -62,6 +78,27 @@ class TestArknightsSileroTTS(unittest.TestCase):
             self.assertEqual(built["кальцита"], "кальц+ита")
             self.assertEqual(built["айлэнда"], "+айлэнда")
 
+    def test_dictionary_integrity_and_no_common_homonyms(self) -> None:
+        stress_dict = json.loads((self.dict_dir / "arknights_stress_dict.json").read_text(encoding="utf-8"))
+        repl = json.loads((self.dict_dir / "replacements.json").read_text(encoding="utf-8"))
+        base = json.loads((self.dict_dir / "base_terms.json").read_text(encoding="utf-8"))
+
+        self.assertEqual(set(stress_dict) & COMMON_RU_HOMONYMS, set())
+
+        for source_name, mapping in (("stress_dict", stress_dict), ("replacements", repl)):
+            for key, val in mapping.items():
+                for i, ch in enumerate(val):
+                    if ch == "+":
+                        self.assertLess(i + 1, len(val), f"{source_name}: trailing '+' in {key}={val}")
+                        self.assertIn(val[i + 1], VOWELS, f"{source_name}: '+' not before vowel in {key}={val}")
+
+        for section in ("nouns", "indeclinable"):
+            for key, val in base[section].items():
+                for i, ch in enumerate(val):
+                    if ch == "+":
+                        self.assertLess(i + 1, len(val), f"base_terms.{section}: trailing '+' in {key}={val}")
+                        self.assertIn(val[i + 1], VOWELS, f"base_terms.{section}: '+' not before vowel in {key}={val}")
+
     def test_layer1_and_layer2_replacements(self) -> None:
         proc = ArknightsTextProcessor(self.dict_dir, use_ruaccent=False)
         text = "Dr. Kal'tsit и Amiya покинули Rhodes Island ради L.G.D. и W."
@@ -82,6 +119,21 @@ class TestArknightsSileroTTS(unittest.TestCase):
 
         ru_rhodes = proc.process("Мы прибыли на Родос Айленд вчера.")
         self.assertIn("Р+одос +Айлэнд", ru_rhodes)
+
+    def test_ocr_cleanup_and_unknown_latin_transliteration(self) -> None:
+        cleaned = clean_ocr_text("► Мы при-\nбыли в го-\r\nрод! ■  |  Конец ")
+        self.assertEqual(cleaned, "Мы прибыли в город! Конец")
+
+        self.assertEqual(transliterate_latin_word("Dossoles"), "Доссолес")
+        self.assertEqual(transliterate_latin_word("Babel"), "Бабел")
+        self.assertEqual(transliterate_latin_word("Shadow"), "Шадоу")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            log_path = Path(tmp) / "unknown.txt"
+            proc = ArknightsTextProcessor(self.dict_dir, use_ruaccent=False, unknown_words_log=log_path)
+            out = proc.process("► Мы при-\nбыли в Dossoles и Babel с Kal'tsit и Dossoles! |")
+            self.assertEqual(out, "Мы прибыли в Доссолес и Бабел с Кальц+ит и Доссолес!")
+            self.assertEqual(log_path.read_text(encoding="utf-8").splitlines(), ["Dossoles", "Babel"])
 
     def test_ruaccent_protection_preserves_custom_stress(self) -> None:
         proc = ArknightsTextProcessor(
@@ -133,34 +185,68 @@ class TestArknightsSileroTTS(unittest.TestCase):
             self.assertGreater(wf.getnframes(), 4000)
         self.assertLess(len(wav_fast), len(wav_plain))
 
-    def test_http_server_health_and_tts(self) -> None:
+    def test_http_server_health_cache_and_auto_speaker(self) -> None:
         mock_engine = _MockSileroEngine()
         silero = SileroOnnxTTS(speaker="eugene", engine=mock_engine)
         proc = ArknightsTextProcessor(self.dict_dir, use_ruaccent=False)
-        state = TTSServiceState(tts=silero, processor=proc)
+        state = TTSServiceState(
+            tts=silero,
+            processor=proc,
+            cache_size=4,
+            auto_speaker=True,
+            character_voices_path=self.dict_dir / "character_voices.json",
+        )
 
         server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(state))
         port = server.server_address[1]
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            health = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/health").read().decode("utf-8"))
-            self.assertEqual(health["status"], "ok")
-            self.assertEqual(health["engine"], "silero")
-            self.assertEqual(health["sample_rate"], 48000)
-            self.assertEqual(health["speaker"], "eugene")
+            root_info = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/").read().decode("utf-8"))
+            self.assertEqual(root_info["status"], "ok")
+            self.assertEqual(root_info["engine"], "silero")
+            self.assertTrue(root_info["auto_speaker"])
 
-            req = urllib.request.Request(
+            # Первый запрос -> синтез и кэширование
+            req1 = urllib.request.Request(
                 f"http://127.0.0.1:{port}/tts",
-                data=json.dumps({"text": "Родос Айленд.", "speed": 1.4, "speaker": "xenia"}).encode("utf-8"),
+                data=json.dumps({"text": "Кальцит: Родос Айленд.", "speed": 1.0}).encode("utf-8"),
                 headers={"Content-Type": "application/json; charset=utf-8"},
             )
-            wav_bytes = urllib.request.urlopen(req).read()
-            self.assertTrue(wav_bytes.startswith(b"RIFF"))
-            self.assertEqual(
-                mock_engine.calls[-1],
-                ('<speak><prosody rate="140%">Р+одос +Айлэнд.</prosody></speak>', "xenia", True),
+            wav1 = urllib.request.urlopen(req1).read()
+            self.assertTrue(wav1.startswith(b"RIFF"))
+            self.assertEqual(len(mock_engine.calls), 1)
+            self.assertEqual(mock_engine.calls[0], ("Р+одос +Айлэнд.", "xenia", False))
+
+            # Повторный запрос -> ответ из LRU-кэша без нового вызова движка
+            req2 = urllib.request.Request(
+                f"http://127.0.0.1:{port}/tts",
+                data=json.dumps({"text": "Кальцит: Родос Айленд.", "speed": 1.0}).encode("utf-8"),
+                headers={"Content-Type": "application/json; charset=utf-8"},
             )
+            wav2 = urllib.request.urlopen(req2).read()
+            self.assertEqual(wav1, wav2)
+            self.assertEqual(len(mock_engine.calls), 1)
+
+            # Второй персонаж (Доктор -> eugene) с ускорением
+            req3 = urllib.request.Request(
+                f"http://127.0.0.1:{port}/tts",
+                data=json.dumps({"text": "Доктор: Выдвигаемся.", "speed": 1.4}).encode("utf-8"),
+                headers={"Content-Type": "application/json; charset=utf-8"},
+            )
+            _ = urllib.request.urlopen(req3).read()
+            self.assertEqual(len(mock_engine.calls), 2)
+            self.assertEqual(
+                mock_engine.calls[1],
+                ('<speak><prosody rate="140%">Выдвигаемся.</prosody></speak>', "eugene", True),
+            )
+
+            # Перезагрузка словаря сбрасывает LRU-кэш
+            reload_req = urllib.request.Request(f"http://127.0.0.1:{port}/reload-dict", data=b"")
+            reload_res = json.loads(urllib.request.urlopen(reload_req).read().decode("utf-8"))
+            self.assertEqual(reload_res["status"], "reloaded")
+            health = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/health").read().decode("utf-8"))
+            self.assertEqual(health["cache_items"], 0)
         finally:
             server.shutdown()
             server.server_close()

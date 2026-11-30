@@ -28,9 +28,10 @@
 
 | Путь | Назначение |
 | :--- | :--- |
-| [`arknights_dict/`](arknights_dict/GLOSSARY_GUIDE.md) | Словарь ударений Arknights, правила замен и `ArknightsTextProcessor` |
+| [`arknights_dict/`](arknights_dict/GLOSSARY_GUIDE.md) | Словарь ударений Arknights, очистка OCR, транслитерация латиницы, [`character_voices.json`](arknights_dict/character_voices.json) и `ArknightsTextProcessor` |
 | [`tablet/silero_tts.py`](tablet/silero_tts.py) | Обёртка над `silero-onnx-tts` (`v5_6_ru`, `48 кГц`, разбивка на фразы, SSML-скорость) |
-| [`tablet/tts_server.py`](tablet/tts_server.py) | Локальный HTTP-сервер (`GET /health`, `GET/POST /tts`, `POST /reload-dict`) |
+| [`tablet/tts_server.py`](tablet/tts_server.py) | Локальный HTTP-сервер (`GET /`, `/health`, `GET/POST /tts`, `POST /reload-dict`, LRU-кэш, `--auto-speaker`) |
+| [`tablet/setup_termux.sh`](tablet/setup_termux.sh) | Однокомандный установщик и обновитель зависимостей + `v5_6_ru` в Termux |
 | [`tablet/start_termux.sh`](tablet/start_termux.sh) | Скрипт запуска в Termux с `termux-wake-lock` |
 | [`tablet/tts_server_plugin.js`](tablet/tts_server_plugin.js) | Плагин для Android **TTS Server 0.9** |
 | [`tablet/ANDROID_SETUP.md`](tablet/ANDROID_SETUP.md) | Пошаговая инструкция установки и настройки на Android (Termux) |

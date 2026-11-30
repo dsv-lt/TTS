@@ -1,4 +1,4 @@
-"""Общий предобработчик текста: словарь Arknights + RUAccent + нормализация под Piper."""
+"""Общий предобработчик текста: очистка OCR, словарь Arknights, транслитерация и нормализация."""
 
 from __future__ import annotations
 
@@ -11,7 +11,111 @@ from typing import Iterable
 
 WORD_RE = re.compile(r"[А-Яа-яЁё+]+")
 PLAIN_CYR_WORD_RE = re.compile(r"(?<![А-Яа-яЁё+])[А-Яа-яЁё]+(?![А-Яа-яЁё+])")
+LATIN_WORD_RE = re.compile(r"\b[A-Za-z]{2,}\b")
+OCR_HYPHEN_WRAP_RE = re.compile(r"([А-Яа-яЁёA-Za-z])-\s*[\r\n]+\s*([А-Яа-яЁёA-Za-z])")
+OCR_GLYPH_RE = re.compile(r"[|¦▪■□►▶◀◄•●○★☆◆◇▼▲\u200b\ufeff]+")
 SENTENCE_END_PUNCT = {".", "!", "?", "…"}
+
+_LATIN_MULTI_RULES: list[tuple[str, str]] = [
+    ("shch", "щ"),
+    ("sch", "щ"),
+    ("tch", "тч"),
+    ("tion", "шн"),
+    ("sion", "жн"),
+    ("igh", "ай"),
+    ("ch", "ч"),
+    ("sh", "ш"),
+    ("th", "т"),
+    ("ph", "ф"),
+    ("zh", "ж"),
+    ("kh", "х"),
+    ("ts", "ц"),
+    ("qu", "кв"),
+    ("ck", "к"),
+    ("ee", "и"),
+    ("oo", "у"),
+    ("ea", "и"),
+    ("ou", "ау"),
+    ("ow", "оу"),
+    ("ai", "ай"),
+    ("ay", "эй"),
+    ("ey", "эй"),
+    ("oi", "ой"),
+    ("oy", "ой"),
+    ("au", "ау"),
+    ("ya", "я"),
+    ("yu", "ю"),
+    ("yo", "ё"),
+    ("ye", "е"),
+]
+
+_LATIN_SINGLE_MAP: dict[str, str] = {
+    "a": "а",
+    "b": "б",
+    "c": "к",
+    "d": "д",
+    "e": "е",
+    "f": "ф",
+    "g": "г",
+    "h": "х",
+    "i": "и",
+    "j": "дж",
+    "k": "к",
+    "l": "л",
+    "m": "м",
+    "n": "н",
+    "o": "о",
+    "p": "п",
+    "q": "к",
+    "r": "р",
+    "s": "с",
+    "t": "т",
+    "u": "у",
+    "v": "в",
+    "w": "в",
+    "x": "кс",
+    "y": "и",
+    "z": "з",
+}
+
+
+def clean_ocr_text(text: str) -> str:
+    """Убирает артефакты OCR-распознавания экрана: переносы со знаком '-', спецсимволы UI и лишние пробелы."""
+    cleaned = OCR_HYPHEN_WRAP_RE.sub(r"\1\2", text)
+    cleaned = cleaned.replace("\r\n", " ").replace("\r", " ").replace("\n", " ")
+    cleaned = OCR_GLYPH_RE.sub(" ", cleaned)
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def transliterate_latin_word(word: str) -> str:
+    """Фонетическая транслитерация неизвестного латинского слова в кириллицу."""
+    lower = word.lower()
+    out: list[str] = []
+    idx = 0
+    length = len(lower)
+    while idx < length:
+        matched = False
+        for token, cyr in _LATIN_MULTI_RULES:
+            if lower.startswith(token, idx):
+                out.append(cyr)
+                idx += len(token)
+                matched = True
+                break
+        if matched:
+            continue
+
+        ch = lower[idx]
+        if ch == "c":
+            next_ch = lower[idx + 1] if idx + 1 < length else ""
+            out.append("с" if next_ch in {"e", "i", "y"} else "к")
+        else:
+            out.append(_LATIN_SINGLE_MAP.get(ch, ch))
+        idx += 1
+
+    res = "".join(out)
+    if word and word[0].isupper() and res:
+        res = res[0].upper() + res[1:]
+    return res
 
 
 def normalize_for_tts(text: str, allowed_chars: Iterable[str] | None = None) -> str:
@@ -38,16 +142,17 @@ def normalize_for_tts(text: str, allowed_chars: Iterable[str] | None = None) -> 
 
 
 class ArknightsTextProcessor:
-    """Конвейер подготовки русского текста: замены, словарь ударений, RUAccent."""
+    """Конвейер подготовки русского текста: OCR-очистка, замены, транслитерация, словарь ударений."""
 
     def __init__(
         self,
         dict_dir: str | Path,
-        use_ruaccent: bool = True,
+        use_ruaccent: bool = False,
         ruaccent_model: str = "tiny2.1",
         device: str = "CPU",
         unknown_words_log: str | Path | None = None,
         accentizer: object | None = None,
+        transliterate_latin: bool = True,
     ) -> None:
         self.dict_dir = Path(dict_dir)
         self.use_ruaccent = use_ruaccent
@@ -55,6 +160,7 @@ class ArknightsTextProcessor:
         self.device = device
         self.unknown_words_log = Path(unknown_words_log) if unknown_words_log else None
         self._accentizer = accentizer
+        self.transliterate_latin = transliterate_latin
 
         self.replacements: list[tuple[re.Pattern[str], str]] = []
         self.regex_rules: list[tuple[re.Pattern[str], str]] = []
@@ -123,7 +229,7 @@ class ArknightsTextProcessor:
             )
 
         new_words: list[str] = []
-        for match in re.finditer(r"\b[А-ЯЁ][а-яё]{2,}\b", text):
+        for match in re.finditer(r"(?<![А-Яа-яЁё+])[А-ЯЁ][а-яё]{2,}(?![А-Яа-яЁё+])", text):
             start = match.start()
             # Пропускаем первое слово в начале строки или сразу после конца предложения.
             prefix = text[:start].rstrip()
@@ -132,6 +238,13 @@ class ArknightsTextProcessor:
             word = match.group(0)
             lower = word.lower()
             if lower not in self.stress_dict and lower not in self._logged_unknown:
+                self._logged_unknown.add(lower)
+                new_words.append(word)
+
+        for match in LATIN_WORD_RE.finditer(text):
+            word = match.group(0)
+            lower = word.lower()
+            if lower not in self._logged_unknown:
                 self._logged_unknown.add(lower)
                 new_words.append(word)
 
@@ -145,6 +258,10 @@ class ArknightsTextProcessor:
         for pattern, replacement in self.replacements:
             text = pattern.sub(replacement, text)
         return text
+
+    @staticmethod
+    def _transliterate_unknown_latin(text: str) -> str:
+        return LATIN_WORD_RE.sub(lambda m: transliterate_latin_word(m.group(0)), text)
 
     def _apply_regex_rules(self, text: str) -> str:
         for pattern, replacement in self.regex_rules:
@@ -210,12 +327,18 @@ class ArknightsTextProcessor:
         return "".join(pieces)
 
     def process(self, text: str, allowed_chars: Iterable[str] | None = None) -> str:
-        """Применяет словарь Arknights, RUAccent и при необходимости нормализацию."""
+        """Применяет OCR-очистку, замены, транслитерацию, словарь Arknights и при необходимости нормализацию."""
         if not text or not text.strip():
             return ""
 
-        self._log_unknown_capitalized(text)
-        result = self._apply_replacements(text)
+        cleaned = clean_ocr_text(text)
+        if not cleaned:
+            return ""
+
+        result = self._apply_replacements(cleaned)
+        self._log_unknown_capitalized(result)
+        if self.transliterate_latin:
+            result = self._transliterate_unknown_latin(result)
         result = self._apply_regex_rules(result)
         result = self._apply_stress_dict(result)
         if self.use_ruaccent or self._accentizer is not None:

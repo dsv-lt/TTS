@@ -11,10 +11,12 @@ fi
 cd "${PROJECT_DIR}"
 
 SPEAKER="${1:-eugene}"
+shift || true
 
 exec python3 tablet/tts_server.py \
   --speaker "${SPEAKER}" \
   --lower-memory \
   --dict-dir arknights_dict \
   --host 127.0.0.1 \
-  --port 5000
+  --port 5000 \
+  "$@"

@@ -42,6 +42,8 @@ python tablet/tts_server.py --speaker eugene
 
 Полезные флаги:
 - `--speaker` — голос по умолчанию (`eugene`, `aidar`, `xenia`, `baya`, `kseniya`). Диктора также можно передавать прямо в запросе (`&speaker=aidar` или JSON `"speaker": "aidar"`).
+- `--auto-speaker` — автоматически переключать голос диктора по префиксу `Имя: ...` согласно [`arknights_dict/character_voices.json`](arknights_dict/character_voices.json).
+- `--cache-size 128` — размер LRU-кэша готовых фраз (`0` отключает кэширование).
 - `--lower-memory` — экономичный режим памяти для ONNX-сессий.
 - `--host 0.0.0.0 --port 5000` — открыть доступ к серверу из локальной сети (по умолчанию слушает только `127.0.0.1:5000`).
 
