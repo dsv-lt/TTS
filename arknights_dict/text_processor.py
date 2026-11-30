@@ -100,12 +100,14 @@ class ArknightsTextProcessor:
     def _init_ruaccent(self) -> None:
         from ruaccent import RUAccent  # type: ignore
 
+        local_workdir = Path(__file__).resolve().parent.parent / "cache" / f"ruaccent_{self.ruaccent_model}"
         accentizer = RUAccent()
         accentizer.load(
             omograph_model_size=self.ruaccent_model,
             use_dictionary=True,
             custom_dict=self.stress_dict,
             device=self.device,
+            workdir=str(local_workdir) if local_workdir.exists() else None,
         )
         self._accentizer = accentizer
 

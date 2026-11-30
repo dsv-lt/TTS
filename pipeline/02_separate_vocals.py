@@ -26,6 +26,8 @@ def run_separator(input_wav: Path, output_dir: Path, model_filename: str, stem: 
         str(output_dir),
         "--output_format",
         "WAV",
+        "--chunk_duration",
+        "300",
     ]
     if stem:
         cmd.extend(["--single_stem", stem])
