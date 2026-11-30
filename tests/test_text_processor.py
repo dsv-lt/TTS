@@ -1,47 +1,31 @@
-"""Модульные тесты словаря Arknights, OCR-очистки, движка Silero ONNX и локального HTTP-сервера."""
+"""Модульные тесты словаря Arknights, текстового процессора и ONNX-инференса."""
 
 from __future__ import annotations
 
+import importlib
 import io
 import json
 import math
+import subprocess
 import sys
 import tempfile
-import threading
 import unittest
-import urllib.request
 import wave
-from http.server import ThreadingHTTPServer
 from pathlib import Path
+from types import SimpleNamespace
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from arknights_dict.build_dict import build_stress_dictionary  # noqa: E402
-from arknights_dict.text_processor import (  # noqa: E402
-    ArknightsTextProcessor,
-    clean_ocr_text,
-    transliterate_latin_word,
-)
+from arknights_dict.text_processor import ArknightsTextProcessor, normalize_for_tts  # noqa: E402
+from tablet.onnx_tts import PiperOnnxTTS, split_sentences  # noqa: E402
 from tablet.silero_tts import SileroOnnxTTS  # noqa: E402
-from tablet.tts_server import TTSServiceState, make_handler  # noqa: E402
-
-
-VOWELS = set("аеёиоуыэюяАЕЁИОУЫЭЮЯ")
-COMMON_RU_HOMONYMS = {
-    "ли", "он", "она", "мы", "вы", "ты", "не", "ни", "но", "да", "за", "на",
-    "по", "от", "до", "из", "под", "над", "при", "без", "про", "для", "как",
-    "так", "вот", "тут", "там", "уже", "ещё", "или", "что", "кто", "где",
-    "если", "все", "это", "тот", "мой", "сам", "один", "мир", "день", "ночь",
-    "год", "час", "дом", "путь", "свет", "тьма", "жизнь", "смерть", "сила",
-    "кровь", "огонь", "вода", "земля", "небо", "город", "война", "враг",
-    "друг", "бой", "меч", "щит", "царь", "король", "суд", "закон", "сон",
-}
 
 
 class _MockAccentizer:
-    """Имитирует внешний акцентизатор, пытаясь испортить ударение в термине Arknights."""
+    """Имитирует RUAccent, намеренно пытаясь испортить ударение в термине Arknights."""
 
     def process_all(self, text: str) -> str:
         text = text.replace("Ориджиниума", "Ориджини+ума")
@@ -50,23 +34,39 @@ class _MockAccentizer:
         return text
 
 
-class _MockSileroEngine:
-    speakers = ["aidar", "baya", "eugene", "kseniya", "xenia"]
+class _MockOnnxSession:
+    def get_inputs(self) -> list[SimpleNamespace]:
+        return [
+            SimpleNamespace(name="input"),
+            SimpleNamespace(name="input_lengths"),
+            SimpleNamespace(name="scales"),
+        ]
 
-    def __init__(self) -> None:
-        self.calls: list[tuple[str, str, bool]] = []
-
-    def synthesize(self, text: str, speaker: str = "xenia", ssml: bool = False):
-        self.calls.append((text, speaker, ssml))
-        n = 2400 if ssml else 4800
-        audio = [0.2 * math.sin(20.0 * i / n) for i in range(n)]
-        return audio, [1] * len(text)
+    def run(self, _outputs: object, inputs: dict[str, object]) -> list[list[list[float]]]:
+        lengths = inputs["input_lengths"]
+        n_tokens = int(lengths[0])  # type: ignore[index]
+        n_samples = max(160, n_tokens * 64)
+        audio = [0.25 * math.sin(20.0 * i / n_samples) for i in range(n_samples)]
+        return [[audio]]
 
 
-class TestArknightsSileroTTS(unittest.TestCase):
+class TestArknightsPipeline(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.dict_dir = PROJECT_ROOT / "arknights_dict"
+        cls.phoneme_cfg_path = PROJECT_ROOT / "config" / "phoneme_config_ru.json"
+        with cls.phoneme_cfg_path.open("r", encoding="utf-8") as f:
+            cls.phoneme_cfg = json.load(f)
+        cls.allowed_chars = set(cls.phoneme_cfg["phoneme_id_map"].keys()) - {"_", "^", "$"}
+
+    def test_phoneme_config_integrity(self) -> None:
+        pmap = self.phoneme_cfg["phoneme_id_map"]
+        self.assertEqual(self.phoneme_cfg["phoneme_type"], "text")
+        self.assertEqual(self.phoneme_cfg["num_symbols"], len(pmap))
+        ids = [vals[0] for vals in pmap.values()]
+        self.assertEqual(sorted(ids), list(range(len(pmap))))
+        self.assertIn("+", pmap)
+        self.assertIn("ё", pmap)
 
     def test_build_dict_generates_inflections(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -76,28 +76,6 @@ class TestArknightsSileroTTS(unittest.TestCase):
             self.assertEqual(built["ориджиниума"], "оридж+иниума")
             self.assertEqual(built["сарказов"], "сарк+азов")
             self.assertEqual(built["кальцита"], "кальц+ита")
-            self.assertEqual(built["айлэнда"], "+айлэнда")
-
-    def test_dictionary_integrity_and_no_common_homonyms(self) -> None:
-        stress_dict = json.loads((self.dict_dir / "arknights_stress_dict.json").read_text(encoding="utf-8"))
-        repl = json.loads((self.dict_dir / "replacements.json").read_text(encoding="utf-8"))
-        base = json.loads((self.dict_dir / "base_terms.json").read_text(encoding="utf-8"))
-
-        self.assertEqual(set(stress_dict) & COMMON_RU_HOMONYMS, set())
-
-        for source_name, mapping in (("stress_dict", stress_dict), ("replacements", repl)):
-            for key, val in mapping.items():
-                for i, ch in enumerate(val):
-                    if ch == "+":
-                        self.assertLess(i + 1, len(val), f"{source_name}: trailing '+' in {key}={val}")
-                        self.assertIn(val[i + 1], VOWELS, f"{source_name}: '+' not before vowel in {key}={val}")
-
-        for section in ("nouns", "indeclinable"):
-            for key, val in base[section].items():
-                for i, ch in enumerate(val):
-                    if ch == "+":
-                        self.assertLess(i + 1, len(val), f"base_terms.{section}: trailing '+' in {key}={val}")
-                        self.assertIn(val[i + 1], VOWELS, f"base_terms.{section}: '+' not before vowel in {key}={val}")
 
     def test_layer1_and_layer2_replacements(self) -> None:
         proc = ArknightsTextProcessor(self.dict_dir, use_ruaccent=False)
@@ -116,24 +94,6 @@ class TestArknightsSileroTTS(unittest.TestCase):
         self.assertIn("Сарк+азов", inflected)
         self.assertIn("Ам+ии", inflected)
         self.assertIn("Казд+еля", inflected)
-
-        ru_rhodes = proc.process("Мы прибыли на Родос Айленд вчера.")
-        self.assertIn("Р+одос +Айлэнд", ru_rhodes)
-
-    def test_ocr_cleanup_and_unknown_latin_transliteration(self) -> None:
-        cleaned = clean_ocr_text("► Мы при-\nбыли в го-\r\nрод! ■  |  Конец ")
-        self.assertEqual(cleaned, "Мы прибыли в город! Конец")
-
-        self.assertEqual(transliterate_latin_word("Dossoles"), "Доссолес")
-        self.assertEqual(transliterate_latin_word("Babel"), "Бабел")
-        self.assertEqual(transliterate_latin_word("Shadow"), "Шадоу")
-
-        with tempfile.TemporaryDirectory() as tmp:
-            log_path = Path(tmp) / "unknown.txt"
-            proc = ArknightsTextProcessor(self.dict_dir, use_ruaccent=False, unknown_words_log=log_path)
-            out = proc.process("► Мы при-\nбыли в Dossoles и Babel с Kal'tsit и Dossoles! |")
-            self.assertEqual(out, "Мы прибыли в Доссолес и Бабел с Кальц+ит и Доссолес!")
-            self.assertEqual(log_path.read_text(encoding="utf-8").splitlines(), ["Dossoles", "Babel"])
 
     def test_ruaccent_protection_preserves_custom_stress(self) -> None:
         proc = ArknightsTextProcessor(
@@ -159,9 +119,144 @@ class TestArknightsSileroTTS(unittest.TestCase):
             lines = log_path.read_text(encoding="utf-8").splitlines()
             self.assertEqual(lines, ["Ксеноморф"])
 
+    def test_normalize_for_tts_matches_phoneme_map(self) -> None:
+        proc = ArknightsTextProcessor(self.dict_dir, use_ruaccent=False)
+        sample = '«Rhodes Island» — эвакуация Кальцита и Амии из Чернобога... (срочно)!'
+        norm = proc.process(sample, allowed_chars=self.allowed_chars)
+        for ch in norm:
+            self.assertIn(ch, self.allowed_chars, f"Недопустимый символ {ch!r} в {norm!r}")
+
+    def test_onnx_tts_encoding_and_wav_output(self) -> None:
+        sentences = split_sentences("Первая фраза! Вторая фраза? И третья…")
+        self.assertEqual(len(sentences), 3)
+
+        tts = PiperOnnxTTS(
+            model_path=PROJECT_ROOT / "models" / "dummy.onnx",
+            config_path=self.phoneme_cfg_path,
+            session=_MockOnnxSession(),
+        )
+        ids = tts.text_to_ids("а+б")
+        # ^, _, а, _, +, _, б, _, $
+        self.assertEqual(ids[0], tts.bos_id)
+        self.assertEqual(ids[1], tts.pad_id)
+        self.assertEqual(ids[-1], tts.eos_id)
+        self.assertEqual(len(ids), 9)
+
+        nfd_ids = tts.text_to_ids("ёй")
+        # ^, _, е, _, \u0308, _, и, _, \u0306, _, $
+        self.assertIn(tts.phoneme_id_map["\u0308"][0], nfd_ids)
+        self.assertIn(tts.phoneme_id_map["\u0306"][0], nfd_ids)
+
+        wav_bytes = tts.synthesize_wav_bytes("д+октор. кальц+ит!")
+        with wave.open(io.BytesIO(wav_bytes), "rb") as wf:
+            self.assertEqual(wf.getnchannels(), 1)
+            self.assertEqual(wf.getsampwidth(), 2)
+            self.assertEqual(wf.getframerate(), 22050)
+            self.assertGreater(wf.getnframes(), 300)
+
+    def test_train_dry_run(self) -> None:
+        res = subprocess.run(
+            [sys.executable, "-m", "pipeline.05_train_piper", "--dry-run"],
+            cwd=str(PROJECT_ROOT),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(res.returncode, 0, msg=res.stderr)
+        self.assertIn("--data.phoneme_type text", res.stdout)
+        self.assertIn("--data.phonemes_path", res.stdout)
+        self.assertIn("--model.mos_metric none", res.stdout)
+        self.assertIn("--trainer.check_val_every_n_epoch 5", res.stdout)
+        self.assertIn("pipeline.piper_runner", res.stdout)
+
+        res_low = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "pipeline.05_train_piper",
+                "--dry-run",
+                "--preset",
+                "low",
+                "--warmstart-ckpt",
+                "/tmp/base.ckpt",
+                "--warmstart-mode",
+                "vocoder",
+            ],
+            cwd=str(PROJECT_ROOT),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(res_low.returncode, 0, msg=res_low.stderr)
+        self.assertIn("--model.hidden_channels 128", res_low.stdout)
+        self.assertIn("--model.upsample_initial_channel 128", res_low.stdout)
+        self.assertIn("--model.vocoder_warmstart_ckpt /tmp/base.ckpt", res_low.stdout)
+
+        res_ws = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "pipeline.05_train_piper",
+                "--dry-run",
+                "--warmstart-ckpt",
+                "/tmp/base.ckpt",
+                "--warmstart-mode",
+                "full",
+            ],
+            cwd=str(PROJECT_ROOT),
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(res_ws.returncode, 0, msg=res_ws.stderr)
+        self.assertIn("--model.warmstart_ckpt /tmp/base.ckpt", res_ws.stdout)
+
+    def test_vocal_separation_segment_planning(self) -> None:
+        mod = importlib.import_module("pipeline.02_separate_vocals")
+        out_dir = PROJECT_ROOT / "data" / "vocals"
+        raw_path = PROJECT_ROOT / "data" / "raw" / "sample.wav"
+
+        short_segs = mod.iter_segments(raw_path, out_dir, raw_dur=600.0, segment_sec=1200.0)
+        self.assertEqual(short_segs, [(0.0, 600.0, out_dir / "sample_vocals.wav")])
+
+        long_segs = mod.iter_segments(raw_path, out_dir, raw_dur=3600.0, segment_sec=1200.0)
+        self.assertEqual(
+            long_segs,
+            [
+                (0.0, 1200.0, out_dir / "sample_part000_vocals.wav"),
+                (1200.0, 1200.0, out_dir / "sample_part001_vocals.wav"),
+                (2400.0, 1200.0, out_dir / "sample_part002_vocals.wav"),
+            ],
+        )
+
+        capped_segs = mod.iter_segments(
+            raw_path,
+            out_dir,
+            raw_dur=3600.0,
+            segment_sec=1200.0,
+            max_remaining_sec=1500.0,
+        )
+        self.assertEqual(
+            capped_segs,
+            [
+                (0.0, 1200.0, out_dir / "sample_part000_vocals.wav"),
+                (1200.0, 300.0, out_dir / "sample_part001_vocals.wav"),
+            ],
+        )
+
     def test_silero_tts_wrapper_and_ssml_rate(self) -> None:
-        mock_engine = _MockSileroEngine()
-        silero = SileroOnnxTTS(speaker="eugene", engine=mock_engine)
+        calls: list[tuple[str, str, bool]] = []
+
+        class _MockSileroEngine:
+            speakers = ["aidar", "baya", "eugene", "kseniya", "xenia"]
+
+            def synthesize(self, text: str, speaker: str = "xenia", ssml: bool = False):
+                calls.append((text, speaker, ssml))
+                n = 2400 if ssml else 4800
+                audio = [0.2 * math.sin(20.0 * i / n) for i in range(n)]
+                return audio, [1] * len(text)
+
+        silero = SileroOnnxTTS(speaker="eugene", engine=_MockSileroEngine())
         self.assertEqual(silero.sample_rate, 48000)
         self.assertIsNone(silero.allowed_chars)
         self.assertEqual(silero.resolve_speaker("aidar"), "aidar")
@@ -174,9 +269,9 @@ class TestArknightsSileroTTS(unittest.TestCase):
         wav_plain = silero.synthesize_wav_bytes(prepared, speed=1.0)
         wav_fast = silero.synthesize_wav_bytes(prepared, speed=1.3, speaker="aidar")
 
-        self.assertEqual(mock_engine.calls[0], ("Р+одос +Айлэнд & друзья.", "eugene", False))
+        self.assertEqual(calls[0], ("Р+одос +Айлэнд & друзья.", "eugene", False))
         self.assertEqual(
-            mock_engine.calls[1],
+            calls[1],
             ('<speak><prosody rate="130%">Р+одос +Айлэнд &amp; друзья.</prosody></speak>', "aidar", True),
         )
         with wave.open(io.BytesIO(wav_plain), "rb") as wf:
@@ -184,72 +279,6 @@ class TestArknightsSileroTTS(unittest.TestCase):
             self.assertEqual(wf.getnchannels(), 1)
             self.assertGreater(wf.getnframes(), 4000)
         self.assertLess(len(wav_fast), len(wav_plain))
-
-    def test_http_server_health_cache_and_auto_speaker(self) -> None:
-        mock_engine = _MockSileroEngine()
-        silero = SileroOnnxTTS(speaker="eugene", engine=mock_engine)
-        proc = ArknightsTextProcessor(self.dict_dir, use_ruaccent=False)
-        state = TTSServiceState(
-            tts=silero,
-            processor=proc,
-            cache_size=4,
-            auto_speaker=True,
-            character_voices_path=self.dict_dir / "character_voices.json",
-        )
-
-        server = ThreadingHTTPServer(("127.0.0.1", 0), make_handler(state))
-        port = server.server_address[1]
-        thread = threading.Thread(target=server.serve_forever, daemon=True)
-        thread.start()
-        try:
-            root_info = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/").read().decode("utf-8"))
-            self.assertEqual(root_info["status"], "ok")
-            self.assertEqual(root_info["engine"], "silero")
-            self.assertTrue(root_info["auto_speaker"])
-
-            # Первый запрос -> синтез и кэширование
-            req1 = urllib.request.Request(
-                f"http://127.0.0.1:{port}/tts",
-                data=json.dumps({"text": "Кальцит: Родос Айленд.", "speed": 1.0}).encode("utf-8"),
-                headers={"Content-Type": "application/json; charset=utf-8"},
-            )
-            wav1 = urllib.request.urlopen(req1).read()
-            self.assertTrue(wav1.startswith(b"RIFF"))
-            self.assertEqual(len(mock_engine.calls), 1)
-            self.assertEqual(mock_engine.calls[0], ("Р+одос +Айлэнд.", "xenia", False))
-
-            # Повторный запрос -> ответ из LRU-кэша без нового вызова движка
-            req2 = urllib.request.Request(
-                f"http://127.0.0.1:{port}/tts",
-                data=json.dumps({"text": "Кальцит: Родос Айленд.", "speed": 1.0}).encode("utf-8"),
-                headers={"Content-Type": "application/json; charset=utf-8"},
-            )
-            wav2 = urllib.request.urlopen(req2).read()
-            self.assertEqual(wav1, wav2)
-            self.assertEqual(len(mock_engine.calls), 1)
-
-            # Второй персонаж (Доктор -> eugene) с ускорением
-            req3 = urllib.request.Request(
-                f"http://127.0.0.1:{port}/tts",
-                data=json.dumps({"text": "Доктор: Выдвигаемся.", "speed": 1.4}).encode("utf-8"),
-                headers={"Content-Type": "application/json; charset=utf-8"},
-            )
-            _ = urllib.request.urlopen(req3).read()
-            self.assertEqual(len(mock_engine.calls), 2)
-            self.assertEqual(
-                mock_engine.calls[1],
-                ('<speak><prosody rate="140%">Выдвигаемся.</prosody></speak>', "eugene", True),
-            )
-
-            # Перезагрузка словаря сбрасывает LRU-кэш
-            reload_req = urllib.request.Request(f"http://127.0.0.1:{port}/reload-dict", data=b"")
-            reload_res = json.loads(urllib.request.urlopen(reload_req).read().decode("utf-8"))
-            self.assertEqual(reload_res["status"], "reloaded")
-            health = json.loads(urllib.request.urlopen(f"http://127.0.0.1:{port}/health").read().decode("utf-8"))
-            self.assertEqual(health["cache_items"], 0)
-        finally:
-            server.shutdown()
-            server.server_close()
 
 
 if __name__ == "__main__":

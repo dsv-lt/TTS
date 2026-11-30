@@ -1,11 +1,11 @@
 # Datasets, audio, and generated artifacts
-/data/
-/models/
-/checkpoints/
-/lightning_logs/
-/cache/
-/third_party/
-/logs/
+data/
+models/*
+checkpoints/
+lightning_logs/
+cache/
+third_party/
+logs/
 
 # Python environments and caches
 .venv/
@@ -31,13 +31,12 @@ unknown_words.txt
 .env
 .DS_Store
 
-# Keep dictionary JSONs tracked
+# Keep dictionary JSONs tracked!
 !arknights_dict/*.json
-!legacy/arknights_dict/*.json
 
-# Keep archived legacy Piper ONNX models tracked inside legacy/models/
-!legacy/models/vampirum_ru.onnx
-!legacy/models/vampirum_ru.onnx.json
-!legacy/models/vampirum_ru_int8.onnx
-!legacy/models/vampirum_ru_int8.onnx.json
-!legacy/models/test_sample.wav
+# Keep exported pretrained ONNX models and smoke-test sample tracked
+!models/vampirum_ru.onnx
+!models/vampirum_ru.onnx.json
+!models/vampirum_ru_int8.onnx
+!models/vampirum_ru_int8.onnx.json
+!models/test_sample.wav
