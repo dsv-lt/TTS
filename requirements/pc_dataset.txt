@@ -1,5 +1,7 @@
 yt-dlp>=2024.10.0
 audio-separator[gpu]>=0.21.0
+audioread>=3.0.0
+imageio-ffmpeg>=0.5.1
 faster-whisper>=1.0.3
 silero-vad>=5.1.2
 ruaccent>=1.5.7

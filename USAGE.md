@@ -1,38 +1,74 @@
 # Подробная инструкция по использованию
 
-Это руководство описывает полный цикл работы с проектом: от подготовки аудио с YouTube и обучения голосовой модели **Piper VITS** на ПК с GPU до экспорта в ONNX, обновления словаря **Arknights** и запуска автономной озвучки на Android через Termux.
+Это руководство описывает полный цикл работы с проектом на Windows через **WSL2 (Ubuntu)** или напрямую в Linux: от подготовки аудио с YouTube и обучения голосовой модели **Piper VITS** на GPU до экспорта в ONNX, обновления словаря **Arknights** и запуска автономной озвучки на Android через Termux.
 
 ---
 
-## 1. Структура проекта
+## 1. Что уже сделано
+
+- **Окружение и инструменты (`.venv` в WSL2 Ubuntu):** установлены PyTorch с CUDA 12.8, `piper-tts` со скомпилированным расширением `monotonic_align`, `audio-separator`, `faster-whisper`, `silero-vad`, `ruaccent`, `pymorphy3` и встроенный `ffmpeg`.
+- **Исходные аудиодорожки с YouTube (`data/raw/`):** скачаны оба видео из [`config/sources.txt`](config/sources.txt) (`0RcE-qLrWPs.wav` — 98.4 мин, `LM85Q9eN9PE.wav` — 299.3 мин, суммарно ~6.6 часов).
+- **Словарь произношения Arknights (`arknights_dict/`):** собрано 1211 падежных форм в `arknights_stress_dict.json`, исправлен конфликт омонима «ли» и добавлен подробный разбор в [`GLOSSARY_GUIDE.md`](arknights_dict/GLOSSARY_GUIDE.md).
+- **Подготовка 60-минутного датасета:** выделен чистый вокал (`data/vocals/0RcE-qLrWPs_vocals.wav`), нарезаны **503 аудиоклипа** (57.25 минут) и выполнена транскрибация + расстановка ударений в `data/dataset/metadata.csv`.
+- **Обучение и экспорт (60-минутная модель):** выполнено 250 эпох warmstart-обучения с русского базового чекпоинта `dmitri/medium` (`val_mel` снизился с `0.5192` до `0.4039`), модель экспортирована в `models/vampirum_ru.onnx` и `models/vampirum_ru_int8.onnx` с тестовой озвучкой `models/test_sample.wav`.
+
+---
+
+## 2. Структура проекта
 
 | Путь | Назначение |
 | :--- | :--- |
 | `config/sources.txt` | Список URL видео на YouTube (по одному на строку, `#` — комментарий) |
-| `config/pipeline.yaml` | Основные настройки: частота дискретизации, модели очистки/транскрибации/ударений, параметры обучения и сервера |
+| `config/pipeline.yaml` | Основные настройки: частота дискретизации, лимит длительности, модели очистки/транскрибации/ударений, параметры обучения и сервера |
 | `config/phoneme_config_ru.json` | Алфавит модели (`phoneme_type: "text"`): кириллица, `ё`, `+`, NFD-модификаторы (`\u0306`, `\u0308`) и базовая пунктуация |
 | `arknights_dict/` | Словарь произношения и текстовый процессор ([`GLOSSARY_GUIDE.md`](arknights_dict/GLOSSARY_GUIDE.md)) |
-| `pipeline/` | Скрипты подготовки датасета (шаги `01–04`), обучения (`05`) и экспорта (`06`) |
+| `pipeline/` | Скрипты подготовки датасета (шаги `01–04`), обучения (`05` + `piper_runner`) и экспорта (`06`) |
 | `tablet/` | Автономный ONNX-рантайм и HTTP TTS-сервер для Android / Termux ([`ANDROID_SETUP.md`](tablet/ANDROID_SETUP.md)) |
 | `data/` | Рабочие данные: `raw/` (исходные WAV), `vocals/` (очищенный голос), `dataset/` (`wavs/`, `metadata.csv`, `config.json`) |
-| `checkpoints/` | Чекпоинты обучения и логи TensorBoard (`lightning_logs/`) |
+| `checkpoints/` | Базовый warmstart-чекпоинт (`base/`), чекпоинты обучения и логи TensorBoard (`lightning_logs/`) |
 | `models/` | Экспортированные `.onnx`, `.onnx.json` и тестовый `test_sample.wav` |
 
 ---
 
-## 2. Активация окружения на ПК
+## 3. Работа из Windows через WSL2 (Ubuntu)
 
-Перед запуском любых скриптов перейдите в корень проекта и активируйте виртуальное окружение (чтобы в `PATH` были доступны `python`, `yt-dlp`, `audio-separator` и встроенный `ffmpeg`):
+Для Windows рекомендуется запускать весь пайплайн внутри **WSL2 (Ubuntu)** — это избавляет от проблем со сборкой Cython-расширения `monotonic_align` под MSVC и позволяет напрямую использовать Linux-бинарники и GPU. *(Запуск в нативном Windows PowerShell через `.venv\Scripts\Activate.ps1` тоже возможен, но требует Visual Studio Build Tools с C++ для сборки `monotonic_align`.)*
 
-```bash
-cd /path/to/TTS
-source .venv/bin/activate
-export PATH="$PWD/.venv/bin:$PATH"
-```
+1. **Открыть терминал WSL2 Ubuntu и активировать окружение:**
+   ```bash
+   wsl -d Ubuntu
+   cd ~/.gemini/antigravity/scratch/TTS
+   source .venv/bin/activate
+   export PATH="$PWD/.venv/bin:$PATH"
+   ```
+   *(Если проект клонирован в другую папку — перейдите в неё.)*
+
+2. **Прослушать тестовый WAV и забрать файлы моделей из Проводника Windows:**
+   Откройте в адресной строке Проводника Windows:
+   ```text
+   \\wsl.localhost\Ubuntu\home\tshatmatis\.gemini\antigravity\scratch\TTS\models
+   ```
+   Оттуда можно сразу прослушать `test_sample.wav` или скопировать `vampirum_ru.onnx` / `vampirum_ru_int8.onnx` и соответствующие `.onnx.json` на Android-устройство по USB.
+
+3. **Просмотр графиков TensorBoard в браузере Windows:**
+   В терминале WSL2 выполните:
+   ```bash
+   tensorboard --logdir checkpoints --host 0.0.0.0
+   ```
+   После этого откройте в браузере Windows `http://localhost:6006`.
+
+4. **Оперативная память WSL2 (`.wslconfig`):**
+   По умолчанию в файле настроек WSL2 может быть выделено мало RAM (например, 4 ГБ). Текущие настройки (`--chunk_duration 300`, `num_workers: 2`, `batch_size: 16`) уже рассчитаны на работу при 4 ГБ RAM. Если захотите ускорить обучение (увеличить `batch_size` до 32 и `num_workers` до 4–6) при обработке полного 6-часового датасета, создайте/отредактируйте `C:\Users\<ИмяПользователя>\.wslconfig`:
+   ```ini
+   [wsl2]
+   memory=12GB
+   swap=4GB
+   ```
+   И перезапустите WSL2 в PowerShell: `wsl --shutdown`.
 
 ---
 
-## 3. Подготовка датасета (шаги 01–04)
+## 4. Подготовка датасета (шаги 01–04)
 
 ### Шаг 0. Настройка источников и параметров
 1. При необходимости добавьте или замените ссылки в [`config/sources.txt`](config/sources.txt).
@@ -50,7 +86,7 @@ export PATH="$PWD/.venv/bin:$PATH"
   ```bash
   python -m pipeline.02_separate_vocals
   ```
-  По умолчанию в `config/pipeline.yaml` включён лимит `max_total_minutes: 60` (60 минут чистой речи более чем достаточно для одного диктора и экономит часы обработки; передать `--max-minutes 0` можно, если нужно обработать все исходники целиком).
+  По умолчанию в `config/pipeline.yaml` включён лимит `max_total_minutes: 60` (передайте `--max-minutes 0`, чтобы обработать все исходники целиком). Скрипт режет длинные файлы на 5-минутные чанки (`--chunk_duration 300`), чтобы не переполнять ОЗУ.
   Если на записи слышна реверберация (эхо), добавьте второй проход очистки:
   ```bash
   python -m pipeline.02_separate_vocals --dereverb
@@ -58,16 +94,18 @@ export PATH="$PWD/.venv/bin:$PATH"
 
 - **Шаг 03 — Нарезка по паузам и нормализация (`data/dataset/wavs/`):**
   ```bash
-  python -m pipeline.03_slice_and_normalize
+  python -m pipeline.03_slice_and_normalize --clear
   ```
-  Режет речь через Silero VAD на фрагменты 2.5–10 сек (до `max_total_minutes`), переводит в 22050 Гц моно PCM16 и выравнивает громкость. Чтобы очистить старую нарезку перед новым запуском, используйте `--clear`.
+  Режет речь через Silero VAD на фрагменты 2.5–10 сек (до `max_total_minutes`), переводит в 22050 Гц моно PCM16 и выравнивает громкость. Флаг `--clear` очищает старую нарезку перед новым запуском.
 
 - **Шаг 04 — Транскрибация и расстановка ударений (`data/dataset/metadata.csv`):**
+  Перед запуском в WSL2 пробросьте пути к CUDA-библиотекам `cublas`/`cudnn` из `.venv` (чтобы `faster-whisper` гарантированно нашёл их) и при наличии локального кэша моделей используйте `HF_HUB_OFFLINE=1`:
   ```bash
-  python -m pipeline.04_transcribe_and_stress
+  export LD_LIBRARY_PATH="$PWD/.venv/lib/python3.12/site-packages/nvidia/cublas/lib:$PWD/.venv/lib/python3.12/site-packages/nvidia/cudnn/lib:$PWD/.venv/lib/python3.12/site-packages/nvidia/cuda_runtime/lib:$LD_LIBRARY_PATH"
+  HF_HUB_OFFLINE=1 python -m pipeline.04_transcribe_and_stress
   ```
-  По умолчанию используется быстрая модель `large-v3-turbo` (`beam_size: 2`). Создаёт два файла:
-  - `data/dataset/metadata_raw.csv` — сырой текст из `faster-whisper` (удобно просматривать глазами);
+  По умолчанию используется быстрая модель `large-v3-turbo` (`beam_size: 2`). Создаются два файла:
+  - `data/dataset/metadata_raw.csv` — сырой текст из `faster-whisper` (удобно проверять глазами);
   - `data/dataset/metadata.csv` — нормализованный текст со знаком `+` перед ударными гласными (идёт в обучение).
 
 ### Единый запуск всех или части шагов
@@ -75,84 +113,117 @@ export PATH="$PWD/.venv/bin:$PATH"
 # Запустить шаги 01..04 подряд:
 python -m pipeline.run_dataset_pipeline
 
-# Или продолжить, например, с шага 2 по шаг 4 (если аудио уже скачано в data/raw/):
+# Или продолжить, например, с шага 2 по шаг 4:
 python -m pipeline.run_dataset_pipeline --from-step 2 --to-step 4
 ```
 
-> **Рекомендация перед обучением:** просмотрите первые 30–50 строк `data/dataset/metadata_raw.csv` и `data/dataset/metadata.csv`, а также прослушайте несколько клипов из `data/dataset/wavs/` — убедитесь, что музыка вырезана чисто, а фразы не обрываются на середине слова.
-
 ---
 
-## 4. Обучение модели (шаг 05)
+## 5. Обучение модели (шаг 05)
 
 1. **Проверка команды и символов датасета (без старта обучения):**
    ```bash
    python -m pipeline.05_train_piper --dry-run
    ```
-   Скрипт скопирует конфиг алфавита в `data/dataset/config.json`, создаст `data/dataset/phoneme_map.json` и выведет итоговую команду `piper.train fit`.
+   Скрипт скопирует конфиг алфавита в `data/dataset/config.json`, создаст `data/dataset/phoneme_map.json` и выведет итоговую команду `pipeline.piper_runner fit`.
 
-2. **Пробный прогон на 2 эпохи** (убедиться, что кэширование датасета, `monotonic_align` и шаг на GPU проходят без ошибок):
+2. **Пробный прогон на 1–2 эпохи** (убедиться, что кэширование датасета, валидация и шаг на GPU проходят без ошибок):
    ```bash
-   python -m pipeline.05_train_piper --max-epochs 2
+   python -m pipeline.05_train_piper --download-base-voice dmitri --max-epochs 1 --val-every 1
    ```
 
-3. **Полноценное обучение (оптимизировано по скорости):**
-   По умолчанию в `config/pipeline.yaml` включены `batch_size: 32`, `max_epochs: 250`, проверка валидации раз в 5 эпох (`check_val_every_n_epoch: 5`) и отключён тяжёлый расчёт UTMOS (`mos_metric: "none"`).
+3. **Полноценное обучение:**
+   По умолчанию в `config/pipeline.yaml` включены `batch_size: 16`, `num_workers: 2`, `max_epochs: 250`, проверка валидации раз в 5 эпох (`check_val_every_n_epoch: 5`) и отключён тяжёлый расчёт UTMOS (`mos_metric: "none"`).
 
-   - **Быстрый старт через warmstart с готового русского голоса (рекомендуется — в разы быстрее, чем с нуля):**
+   - **Быстрый старт через warmstart с готового русского голоса (рекомендуется):**
      ```bash
-     python -m pipeline.05_train_piper --download-base-voice dmitri
+     python -m pipeline.05_train_piper --warmstart-ckpt checkpoints/base/ru/ru_RU/dmitri/medium/epoch=1999-step=92000.ckpt
      ```
-     Доступные базовые мужские/женские голоса: `dmitri`, `ruslan`, `irina`. Чекпоинт скачается в `checkpoints/base/`, а вокодер и внутренние слои сразу стартуют с уже обученной русской речи.
+     *(Если базовый чекпоинт ещё не скачан — добавьте `--download-base-voice dmitri`, доступны также `ruslan` и `irina`.)*
    - **Облегчённая модель с нуля (`--preset low` — меньше каналов и примерно вдвое быстрее эпоха):**
      ```bash
      python -m pipeline.05_train_piper --preset low
      ```
-   - **Обычный запуск `medium` с нуля:**
-     ```bash
-     python -m pipeline.05_train_piper
-     ```
-   - Если не хватает видеопамяти (VRAM), уменьшите размер батча:
-     ```bash
-     python -m pipeline.05_train_piper --batch-size 16
-     ```
-   - Для **продолжения** с сохранённого чекпоинта (или ручного `--warmstart-ckpt`):
+   - **Продолжение прерванного обучения:**
      ```bash
      python -m pipeline.05_train_piper --ckpt-path checkpoints/lightning_logs/version_0/checkpoints/last.ckpt
      ```
-   - Для фонового запуска с логом:
+   - **Фоновый запуск с логом:**
      ```bash
      mkdir -p logs
-     nohup python -m pipeline.05_train_piper > logs/train.log 2>&1 &
+     nohup python -u -m pipeline.05_train_piper --warmstart-ckpt checkpoints/base/ru/ru_RU/dmitri/medium/epoch=1999-step=92000.ckpt > logs/train.log 2>&1 &
      tail -f logs/train.log
      ```
 
-4. **Мониторинг метрик через TensorBoard:**
+---
+
+## 6. Как позже обучить модель на все ~6 часов записи
+
+Оба исходных WAV уже лежат в `data/raw/` (~6.6 часа суммарно), поэтому повторно скачивать с YouTube ничего не нужно. Чтобы не затереть текущую 60-минутную модель:
+
+1. **Сохраните текущую 60-минутную модель и чекпоинты:**
    ```bash
-   tensorboard --logdir checkpoints
+   mkdir -p models/archive_60m
+   cp models/vampirum_ru*.onnx models/vampirum_ru*.onnx.json models/archive_60m/
+   mv checkpoints/lightning_logs/version_0 checkpoints/lightning_logs/run_60m
    ```
-   Не останавливайтесь только по выходу `val_mel` на плато: в VITS качество дикции и чистота тембра продолжают улучшаться за счёт GAN-лоссов. Регулярно экспортируйте промежуточный чекпоинт и оценивайте голос на слух.
+
+2. **Очистите вокал для всех ~6 часов (шаг 2 с `--max-minutes 0`):**
+   ```bash
+   python -m pipeline.02_separate_vocals --max-minutes 0 --force
+   ```
+   *(Ориентировочное время: ~2.5–3 часа на GPU. Можно дополнительно добавить `--dereverb`, если нужно убрать эхо.)*
+
+3. **Нарежьте и нормализуйте весь объём (шаг 3):**
+   ```bash
+   python -m pipeline.03_slice_and_normalize --clear --max-minutes 0
+   ```
+
+4. **Транскрибируйте и разметьте ударения (шаг 4):**
+   ```bash
+   export LD_LIBRARY_PATH="$PWD/.venv/lib/python3.12/site-packages/nvidia/cublas/lib:$PWD/.venv/lib/python3.12/site-packages/nvidia/cudnn/lib:$PWD/.venv/lib/python3.12/site-packages/nvidia/cuda_runtime/lib:$LD_LIBRARY_PATH"
+   HF_HUB_OFFLINE=1 python -m pipeline.04_transcribe_and_stress
+   ```
+   *(Ориентировочное время для ~6 часов: ~12–15 минут.)*
+
+5. **Запустите обучение на полном датасете (шаг 5):**
+   При увеличении датасета в 6 раз каждая эпоха содержит в 6 раз больше шагов, поэтому **120–150 эпох** обычно достаточно. Можно стартовать либо с базового `dmitri`, либо (ещё быстрее) с лучшего чекпоинта 60-минутной модели:
+   ```bash
+   mkdir -p logs
+   nohup python -u -m pipeline.05_train_piper \
+     --warmstart-ckpt checkpoints/lightning_logs/run_60m/checkpoints/epoch=184-val_mel=0.4039.ckpt \
+     --max-epochs 150 > logs/train_full6h.log 2>&1 &
+   tail -f logs/train_full6h.log
+   ```
+   *(Если в `.wslconfig` увеличена ОЗУ до 12+ ГБ, можно добавить `--batch-size 32 --num-workers 4` для ускорения эпох.)*
+
+6. **Экспортируйте обновлённую модель (шаг 6):**
+   ```bash
+   HF_HUB_OFFLINE=1 python -m pipeline.06_export_onnx --quantize-int8
+   ```
 
 ---
 
-## 5. Экспорт в ONNX и проверка синтеза (шаг 06)
+## 7. Экспорт в ONNX и проверка синтеза (шаг 06)
 
 ```bash
-# Экспорт последнего чекпоинта в models/vampirum_ru.onnx (+ int8-версия и test_sample.wav):
-python -m pipeline.06_export_onnx --quantize-int8
+# Экспорт лучшего/последнего чекпоинта в models/vampirum_ru.onnx (+ int8-версия и test_sample.wav):
+HF_HUB_OFFLINE=1 python -m pipeline.06_export_onnx --quantize-int8
 
 # Или экспорт конкретного чекпоинта:
-python -m pipeline.06_export_onnx --checkpoint checkpoints/lightning_logs/version_0/checkpoints/last.ckpt --quantize-int8
+HF_HUB_OFFLINE=1 python -m pipeline.06_export_onnx \
+  --checkpoint checkpoints/lightning_logs/version_0/checkpoints/epoch=184-val_mel=0.4039.ckpt \
+  --quantize-int8
 ```
 
 На выходе в папке `models/` появятся:
 - `vampirum_ru.onnx` и `vampirum_ru.onnx.json` — основная модель;
-- `vampirum_ru_int8.onnx` и `vampirum_ru_int8.onnx.json` — облегчённая квантованная версия (если передан `--quantize-int8`);
+- `vampirum_ru_int8.onnx` и `vampirum_ru_int8.onnx.json` — облегчённая квантованная версия;
 - `test_sample.wav` — контрольный аудиофайл, синтезированный на фразе с терминами Arknights.
 
 ---
 
-## 6. Работа со словарём Arknights
+## 8. Работа со словарём Arknights
 
 - `arknights_dict/replacements.json` — латиница и аббревиатуры (`Rhodes Island`, `Kal'tsit`, `L.G.D.`).
 - `arknights_dict/base_terms.json` — базовые русские термины, имена, расы и локации с `+` перед ударной гласной.
@@ -172,7 +243,7 @@ curl -X POST http://127.0.0.1:5000/reload-dict
 
 ---
 
-## 7. Использование на Android (Termux)
+## 9. Использование на Android (Termux)
 
 1. Скопируйте на устройство в папку `models/` файлы `vampirum_ru.onnx` и `vampirum_ru.onnx.json` (или `_int8`-пару).
 2. Запустите локальный сервер:
@@ -187,11 +258,13 @@ curl -X POST http://127.0.0.1:5000/reload-dict
 
 ---
 
-## 8. Частые проблемы и решения
+## 10. Частые проблемы и решения
 
 | Ситуация | Что делать |
 | :--- | :--- |
+| Процесс «убивается» (`SIGKILL: 9`) в WSL2 | Недостаточно ОЗУ. Запускайте с `num_workers: 2`, `batch_size: 16` (или `--num-workers 0 --batch-size 8`) либо увеличьте `memory` в `.wslconfig`. |
 | Нехватка видеопамяти (CUDA OOM) при обучении | Запустите `05_train_piper` с `--batch-size 8` (или `4`). |
+| Ошибка `libcublas.so.12` на шаге 4 | Экспортируйте `LD_LIBRARY_PATH` на `nvidia/*/lib` внутри `.venv` (см. раздел 4, шаг 04). |
 | В синтезированном голосе слышно эхо или остатки музыки | Перезапустите шаг `02_separate_vocals` с флагом `--dereverb` и перенарежьте датасет (`03` с `--clear` → `04`). |
-| Ошибка символов при проверке `metadata.csv` | Не запускайте с `--ignore-char-check` без понимания причины — проверьте, что в [`config/phoneme_config_ru.json`](config/phoneme_config_ru.json) нет пропущенных знаков, или заново прогоните шаг `04_transcribe_and_stress`. |
+| Ошибка символов при проверке `metadata.csv` | Проверьте, что в [`config/phoneme_config_ru.json`](config/phoneme_config_ru.json) есть все нужные символы, или заново прогоните шаг `04_transcribe_and_stress`. |
 | Нужно проверить работоспособность кода после правок | Запустите модульные тесты: `python -m unittest discover -s tests -v`. |

@@ -4,18 +4,49 @@ from __future__ import annotations
 
 import argparse
 import shutil
-import subprocess
 import sys
 from pathlib import Path
 
 from pipeline.common import load_pipeline_config, resolve_path
 
 
+def export_checkpoint_to_onnx(ckpt: Path, onnx_path: Path) -> None:
+    """Экспортирует .ckpt в ONNX через классический TorchScript-экспортёр (dynamo=False)."""
+    import torch  # type: ignore
+    from piper.train import export_onnx as piper_export  # type: ignore
+
+    orig_export = torch.onnx.export
+    orig_argv = sys.argv
+
+    def _legacy_export(*args: object, **kwargs: object) -> object:
+        kwargs.setdefault("dynamo", False)
+        return orig_export(*args, **kwargs)
+
+    torch.onnx.export = _legacy_export  # type: ignore[assignment]
+    sys.argv = [
+        "piper.train.export_onnx",
+        "--checkpoint",
+        str(ckpt),
+        "--output-file",
+        str(onnx_path),
+    ]
+    try:
+        piper_export.main()
+    finally:
+        torch.onnx.export = orig_export
+        sys.argv = orig_argv
+
+
 def find_latest_checkpoint(checkpoints_dir: Path) -> Path:
-    """Находит самый свежий .ckpt в каталоге чекпоинтов."""
-    ckpts = sorted(checkpoints_dir.rglob("*.ckpt"), key=lambda p: p.stat().st_mtime)
+    """Находит самый свежий .ckpt в каталоге чекпоинтов (игнорируя базовые warmstart-веса)."""
+    ckpts = [
+        p
+        for p in checkpoints_dir.rglob("*.ckpt")
+        if "base" not in p.relative_to(checkpoints_dir).parts
+    ]
+    ckpts.sort(key=lambda p: p.stat().st_mtime)
     if not ckpts:
-        raise FileNotFoundError(f"В {checkpoints_dir} не найдено ни одного .ckpt файла.")
+        raise FileNotFoundError(f"В {checkpoints_dir} не найдено ни одного обученного .ckpt файла.")
     return ckpts[-1]
 
 
@@ -28,6 +59,11 @@ def main() -> int:
     parser.add_argument("--checkpoint", type=Path, default=None, help="Путь к .ckpt (по умолчанию последний)")
     parser.add_argument("--output-dir", type=Path, default=resolve_path(paths["models_dir"]))
     parser.add_argument("--quantize-int8", action="store_true", help="Создать сжатую int8-версию модели")
+    parser.add_argument(
+        "--ruaccent-model",
+        default=cfg["accent"]["pc_model_size"],
+        help="Модель RUAccent для тестового синтеза (по умолчанию turbo3.1)",
+    )
     parser.add_argument("--skip-smoke-test", action="store_true", help="Не запускать тестовый синтез")
     args = parser.parse_args()
 
@@ -37,17 +73,8 @@ def main() -> int:
     onnx_path = args.output_dir / f"{voice_name}.onnx"
     onnx_json_path = args.output_dir / f"{voice_name}.onnx.json"
 
-    cmd = [
-        sys.executable,
-        "-m",
-        "piper.train.export_onnx",
-        "--checkpoint",
-        str(ckpt),
-        "--output-file",
-        str(onnx_path),
-    ]
-    print("Экспорт ONNX:", " ".join(cmd))
-    subprocess.run(cmd, check=True)
+    print(f"Экспорт ONNX: {ckpt} -> {onnx_path}")
+    export_checkpoint_to_onnx(ckpt, onnx_path)
 
     dataset_cfg = resolve_path(paths["dataset_config"])
     src_cfg = dataset_cfg if dataset_cfg.exists() else resolve_path(paths["phoneme_config"])
@@ -70,7 +97,7 @@ def main() -> int:
         processor = ArknightsTextProcessor(
             dict_dir=resolve_path(paths["dict_dir"]),
             use_ruaccent=True,
-            ruaccent_model=cfg["accent"]["tablet_model_size"],
+            ruaccent_model=args.ruaccent_model,
             device="CPU",
         )
         tts = PiperOnnxTTS(onnx_path, onnx_json_path)

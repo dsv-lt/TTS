@@ -2,11 +2,21 @@
 
 Полный автономный пайплайн для обучения компактной русской модели **Piper VITS** (`phoneme_type=text`, ~35–60 МБ ONNX) на голосе с YouTube-канала `@Vampirum777` (или любом другом дикторе) с точными ударениями через **RUAccent** и расширяемым словарём терминов и имён **Arknights**.
 
-> Подробное пошаговое руководство по запуску всех этапов, управлению обучением и обновлению словаря см. в [USAGE.md](USAGE.md).
+> На Windows пайплайн запускается в **WSL2 (Ubuntu)**. Подробная инструкция по работе в Windows/WSL2, управлению обучением и масштабированию на все ~6 часов записи находится в [USAGE.md](USAGE.md).
+
+## Статус проекта (что уже сделано)
+
+- Настроено окружение `.venv` (PyTorch с CUDA 12.8+, `piper-tts` со скомпилированным `monotonic_align`, `audio-separator`, `faster-whisper`, `silero-vad`, `ruaccent`, `pymorphy3`, встроенный `ffmpeg`).
+- Скачаны оба исходных видео с YouTube из [`config/sources.txt`](config/sources.txt) (~6.6 часа аудио в `data/raw/`).
+- Собран словарь Arknights ([`arknights_dict/arknights_stress_dict.json`](arknights_dict/arknights_stress_dict.json), 1211 словоформ + разбор нюансов в [GLOSSARY_GUIDE.md](arknights_dict/GLOSSARY_GUIDE.md)).
+- Подготовлен 60-минутный датасет (**503 клипа**, 57.25 минут) и обучена 250-эпошная модель через warmstart от русского голоса `dmitri/medium` (`val_mel` снизился с `0.5192` до `0.4039`).
+- Модель экспортирована в ONNX (`models/vampirum_ru.onnx` и `models/vampirum_ru_int8.onnx`) и проверена на тестовой фразе с терминами Arknights.
+
+---
 
 ## Архитектура
 
-1. **ПК с GPU** — скачивание видео с YouTube (`yt-dlp`), отделение чистого голоса (`BS-RoFormer`), нарезка по паузам (`Silero VAD`), транскрибация (`faster-whisper large-v3`), расстановка ударений (`словарь Arknights` + `RUAccent turbo3.1`), обучение лёгкой модели **Piper VITS** напрямую на кириллице со знаком `+` (без `espeak-ng`, который ломает русские ударения) и экспорт в `.onnx`.
+1. **ПК с GPU (Linux / Windows WSL2 Ubuntu)** — скачивание видео с YouTube (`yt-dlp`), отделение чистого голоса (`BS-RoFormer` с разбивкой по 5 минут), нарезка по паузам (`Silero VAD`), транскрибация (`faster-whisper large-v3-turbo`), расстановка ударений (`словарь Arknights` + `RUAccent turbo3.1`), обучение лёгкой модели **Piper VITS** напрямую на кириллице со знаком `+` (без `espeak-ng`, который ломает русские ударения) и экспорт в `.onnx`.
 2. **Android-устройство (Termux)** — локальный HTTP-сервер на `127.0.0.1:5000`:
    - Уровень 1 (`arknights_dict/replacements.json`): латиница и аббревиатуры (`Rhodes Island`, `L.G.D.`, `Dr.`).
    - Уровень 2 (`arknights_dict/regex_rules.json` + `arknights_stress_dict.json`): термины и падежные формы Arknights.
@@ -15,7 +25,7 @@
 
 ---
 
-## Быстрый старт на ПК
+## Быстрый старт на ПК (WSL2 Ubuntu / Linux)
 
 > **Примечание:** установите PyTorch под версию CUDA вашего NVIDIA GPU (для современных GPU рекомендуется сборка с CUDA 12.8+).
 
@@ -49,19 +59,17 @@ python3 -m pipeline.run_dataset_pipeline
 ```
 Или пошагово:
 - `python3 -m pipeline.01_download_audio` — скачивание WAV из `config/sources.txt`
-- `python3 -m pipeline.02_separate_vocals` — выделение чистого голоса (`--dereverb` при наличии эха)
-- `python3 -m pipeline.03_slice_and_normalize` — нарезка Silero VAD (2.5–10 сек, 22050 Гц моно)
+- `python3 -m pipeline.02_separate_vocals` — выделение чистого голоса (`--dereverb` при наличии эха, `--max-minutes 0` для всех ~6 часов)
+- `python3 -m pipeline.03_slice_and_normalize --clear` — нарезка Silero VAD (2.5–10 сек, 22050 Гц моно)
 - `python3 -m pipeline.04_transcribe_and_stress` — `faster-whisper` + словарь Arknights + `RUAccent`
-
-После шага 4 проверьте выборочно `data/dataset/metadata_raw.csv` и `data/dataset/metadata.csv`.
 
 ### 3. Обучение и экспорт в ONNX (шаги 05–06)
 ```bash
 # Проверка команды и символов без запуска обучения:
 python3 -m pipeline.05_train_piper --dry-run
 
-# Запуск обучения:
-python3 -m pipeline.05_train_piper
+# Быстрое обучение с warmstart от русского базового голоса:
+python3 -m pipeline.05_train_piper --download-base-voice dmitri
 
 # Экспорт лучшего чекпоинта в ONNX (+ сжатая int8-версия и тестовый WAV):
 python3 -m pipeline.06_export_onnx --quantize-int8
