@@ -12,6 +12,7 @@ cd "${PROJECT_DIR}"
 
 MODEL_PATH="${1:-models/vampirum_ru.onnx}"
 RUACCENT_MODEL="${RUACCENT_MODEL:-tiny2.1}"
+export HF_HUB_DISABLE_XET="${HF_HUB_DISABLE_XET:-1}"
 
 exec python3 tablet/tts_server.py \
   --model "${MODEL_PATH}" \
